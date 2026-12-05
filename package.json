@@ -1,0 +1,18 @@
+{
+  "name": "vmctl",
+  "version": "0.1.0",
+  "description": "Create and run small Linux VMs (Docker-ready) on Windows, Linux and macOS. Zero dependencies.",
+  "license": "MIT",
+  "bin": {
+    "vmctl": "bin/vmctl.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test test/unit.test.js",
+    "smoke:linux": "bash scripts/ci-smoke.sh"
+  },
+  "repository": "github:darkness22s/vmctl",
+  "private": false
+}

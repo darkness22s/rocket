@@ -1,0 +1,109 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit tests (${{ matrix.os }}, node ${{ matrix.node }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: [18, 22]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+      - run: node bin/vmctl.js help
+
+  doctor:
+    name: doctor (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils openssh-client
+      - name: Install QEMU (macOS)
+        if: runner.os == 'macOS'
+        run: brew install qemu
+      - name: Install QEMU (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: choco install qemu -y --no-progress
+      - name: vmctl doctor
+        shell: bash
+        run: |
+          node bin/vmctl.js doctor | tee doctor.json
+          grep -q '"ok": true' doctor.json
+
+  vm-docker:
+    name: VM with Docker (Linux, KVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils openssh-client
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/vmctl/images
+          key: base-alpine-3.21.7-x86_64
+      - name: Smoke test (docker profile)
+        run: bash scripts/ci-smoke.sh docker
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-docker-logs
+          path: artifacts/
+          if-no-files-found: ignore
+
+  vm-desktop:
+    name: VM desktop with CUA Driver (Linux, KVM)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Install QEMU
+        run: sudo apt-get update && sudo apt-get install -y qemu-system-x86 qemu-utils openssh-client python3
+      - uses: actions/cache@v4
+        with:
+          path: ~/.local/share/vmctl/images
+          key: base-ubuntu-noble-x86_64
+      - name: Smoke test (desktop profile)
+        run: bash scripts/ci-smoke.sh desktop
+      - name: Collect screenshots
+        if: always()
+        run: |
+          mkdir -p artifacts/screenshots
+          cp artifacts/*.png artifacts/screenshots/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vm-desktop-screenshots-and-logs
+          path: artifacts/
+          if-no-files-found: ignore

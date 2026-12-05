@@ -1,0 +1,85 @@
+# vmctl for agents
+
+Create a small Linux VM with Docker, run commands in it, delete it. Every command prints JSON.
+
+## Setup (once per machine)
+
+```
+vmctl doctor          # must print "ok": true
+vmctl serve           # keep this running in its own terminal / service
+```
+
+## Core loop
+
+```
+vmctl create build1                       # profile docker, 2 CPU, 2 GB RAM, 20 GB disk
+vmctl wait build1 --timeout 900           # blocks until docker info succeeds in the VM
+vmctl exec build1 -- docker run --rm hello-world
+vmctl exec build1 -- "cd /work && git clone ... && make"
+vmctl stop build1
+vmctl rm build1
+```
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `vmctl create <name> [--profile docker\|android] [--cpus N] [--memory MB] [--disk GB] [--no-start]` | Creates and starts a VM. Name: 2-31 chars, lowercase letters/digits/dashes, starts with a letter. |
+| `vmctl list` | All VMs and whether each is running. |
+| `vmctl info <name>` | One VM, including its ssh command. |
+| `vmctl start <name>` / `vmctl stop <name>` | Power on / clean ACPI shutdown (kills after 60 s). |
+| `vmctl wait <name> [--timeout 600]` | Waits until Docker is ready. Do this after `create`. |
+| `vmctl exec <name> -- <cmd>` | Runs a shell command as user `alpine` (in the `docker` group, passwordless `sudo`). Returns `{exitCode, stdout, stderr}`. |
+| `vmctl rm <name>` | Stops and deletes the VM and its disk. Irreversible. |
+
+Exit code is non-zero and stdout is empty on errors; the message is in stderr as `{"error": "..."}`.
+
+## Desktop VMs: real GUI control with CUA Driver
+
+`--profile desktop` boots Ubuntu 24.04 with a real X11 display (`:0`), an AT-SPI accessibility bus, openbox,
+an xterm, Docker, and [CUA Driver](https://cua.ai/docs/cua-driver/quickstart) (MIT). Use it when a task needs
+to see and operate graphical apps. Use `docker` or `android` for headless work.
+
+```
+vmctl create desk1 --profile desktop          # 4 GB RAM, 25 GB disk by default
+vmctl wait desk1 --timeout 1800               # first boot takes ~10 min (apt + CUA install)
+vmctl gui desk1 tools                         # list CUA Driver tools
+vmctl gui desk1 call get_desktop_state '{"screenshot_out_file":"/tmp/s.png"}'
+vmctl gui desk1 call get_window_state '{"pid":123,"window_id":456}'
+vmctl gui desk1 call type_text '{"pid":123,"window_id":456,"text":"ls -la\n"}'
+```
+
+- Get `pid` and `window_id` from `get_desktop_state`. It lists visible windows.
+- Input goes to the target window without taking focus (background delivery through a virtual keyboard).
+- Telemetry is turned off in the image. Turn it on with `vmctl exec desk1 -- ~/.local/bin/cua-driver telemetry enable`.
+- Known limit (documented by CUA Driver): background input needs real Xorg plus `/dev/uinput`. The image uses a
+  dummy-driver Xorg server, so this works here. Use `delivery_mode:"foreground"` only if background input fails.
+
+## HTTP API (same thing, for programmatic use)
+
+Base URL `http://127.0.0.1:7878`. Token: the contents of the file `token` in the data directory
+(`%LOCALAPPDATA%\vmctl` on Windows, `~/Library/Application Support/vmctl` on macOS, `~/.local/share/vmctl` on Linux).
+Send `Authorization: Bearer <token>`.
+
+| Method and path | Body / query |
+| --- | --- |
+| `GET /vms` | |
+| `POST /vms` | `{"name","profile","cpus","memoryMB","diskGB","start"}` |
+| `GET /vms/{name}` | |
+| `POST /vms/{name}/start`, `POST /vms/{name}/stop` | |
+| `POST /vms/{name}/wait?timeout=600` | |
+| `POST /vms/{name}/exec` | `{"command": "...", "timeoutSec": 600}` |
+| `DELETE /vms/{name}` | |
+| `GET /vms/{name}/gui/tools` | desktop profile: CUA Driver tool list |
+| `POST /vms/{name}/gui/call` | `{"tool": "...", "args": {...}}`: one CUA Driver tool call |
+
+## Limits to know
+
+- The VM is a disposable sandbox. Login is key-only as user `alpine`; the key is per VM.
+- Profiles: `docker` (Docker, git, curl, bash) and `android` (adds JDK 17 for headless Gradle builds).
+  **Android Studio is not included**: it is a GUI app of about 1 GB and does not fit a small headless image.
+- Base image: Alpine Linux 3.21.7 cloud image (about 165 MB on x86_64, downloaded once and SHA-512 verified).
+- First `create` on a machine downloads the base image; later creates are seconds plus boot time.
+- VMs use user-mode networking. The guest reaches the internet; the host reaches guest ssh at `127.0.0.1:<sshPort>`.
+  Docker's port 2375 is not exposed; run docker through `exec`.
+- Acceleration: WHPX (Windows), KVM (Linux, needs `/dev/kvm` access), HVF (macOS). Without it, QEMU falls back to slow emulation.

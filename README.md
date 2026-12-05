@@ -1,0 +1,81 @@
+# vmctl
+
+Create small Linux VMs with Docker from one command. Works on **Windows, Linux and macOS**, x86_64 and arm64 hosts.
+Zero npm dependencies: it runs on Node 18+ and drives QEMU.
+
+The interface is deliberately flat: a CLI that prints JSON, plus a local HTTP API with the same operations.
+See [AGENTS.md](AGENTS.md) for the exact command set agents should use.
+
+## Install
+
+1. Install **Node.js 18+** and **QEMU**:
+   - Windows: install QEMU from qemu.org (or `winget install SoftwareFreedomConservancy.QEMU`), then enable
+     "Windows Hypervisor Platform" for fast VMs.
+   - macOS: `brew install qemu`
+   - Debian/Ubuntu: `sudo apt install qemu-system-x86 qemu-system-arm qemu-utils openssh-client ovmf qemu-efi-aarch64`
+   - Fedora: `sudo dnf install qemu-system-x86 qemu-system-aarch64 qemu-img openssh-clients edk2-aarch64`
+2. Check the machine:
+   ```
+   node bin/vmctl.js doctor
+   ```
+   Add `bin` to your PATH, or call it as `node /path/to/vmctl/bin/vmctl.js`.
+
+## Use
+
+```
+vmctl serve                              # terminal 1: keep running
+vmctl create build1                      # terminal 2
+vmctl wait build1
+vmctl exec build1 -- docker run --rm hello-world
+vmctl rm build1
+```
+
+## Profiles
+
+| Profile | Contents |
+| --- | --- |
+| `docker` (default) | Alpine Linux, Docker, git, curl, bash |
+| `android` | `docker` plus JDK 17 for headless builds |
+| `desktop` | Ubuntu 24.04 with a real X11 desktop (Xorg, openbox, AT-SPI), Docker, and [CUA Driver](https://cua.ai/docs/cua-driver/quickstart) so agents can operate real GUI apps. Use `vmctl gui <name> tools` and `vmctl gui <name> call <tool> '<json>'`. |
+
+Android Studio itself is not included. It is a roughly 1 GB GUI application and needs a desktop environment,
+which a small headless VM cannot provide.
+
+## How it works
+
+- Base image: pinned Alpine 3.21.7 cloud image for the host architecture, downloaded once and SHA-512 checked.
+- Each VM is a copy-on-write qcow2 overlay on that base, so creating one is fast and cheap.
+- Provisioning uses cloud-init NoCloud. The guest fetches its seed from the daemon at `10.0.2.2`, which is the
+  host from inside QEMU user-mode networking. No ISO tooling is needed, so it behaves the same on every OS.
+- Control: QMP over TCP for power management (works on Windows, where unix sockets are unavailable).
+- Access: per-VM ed25519 key; `exec` and `wait` use the system OpenSSH client.
+
+## Platform differences (all handled in `src/platform.js`)
+
+| | Data directory | Accelerator | Firmware |
+| --- | --- | --- | --- |
+| Windows | `%LOCALAPPDATA%\vmctl` | WHPX | not needed on x86_64 |
+| Linux | `~/.local/share/vmctl` | KVM if `/dev/kvm` is usable | `/usr/share/AAVMF` or `qemu-efi-aarch64` (arm64 guests) |
+| macOS | `~/Library/Application Support/vmctl` | HVF | Homebrew QEMU share directory (arm64 guests) |
+
+Environment overrides: `VMCTL_HOME`, `VMCTL_QEMU_DIR`, `VMCTL_ACCEL` (`whpx|kvm|hvf|tcg`), `VMCTL_UEFI`, `VMCTL_PORT`.
+
+## Security notes
+
+- The API binds to `127.0.0.1` only and requires a bearer token stored in the data directory.
+- The seed endpoint (`/seed/...`) has no token, because the guest cannot hold one. It returns only the VM's public key
+  and cloud-init settings, and it is reachable only from the host loopback.
+- Guests use key-only ssh as user `alpine` (passwordless sudo, `docker` group) and have outbound internet access
+  through QEMU's NAT. Treat VMs as untrusted sandboxes.
+
+## Tests
+
+```
+npm test
+```
+
+## Limits
+
+- Base image is x86_64 BIOS or aarch64 UEFI; other host architectures are not supported.
+- `wait` needs a first boot that reaches the network. Behind a proxy, set the proxy in the image or use a mirror.
+- Emulated (`tcg`) VMs are much slower. The fallback is automatic when acceleration fails.

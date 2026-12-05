@@ -1,0 +1,49 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { userData, PROFILES } = require('../src/seed');
+const { validateName } = require('../src/vm');
+const { parse } = require('../src/cli');
+
+test('names: lowercase, digits, dashes, 2-31 chars, leading letter', () => {
+  assert.equal(validateName('build-box1'), true);
+  assert.equal(validateName('a'), false);
+  assert.equal(validateName('1box'), false);
+  assert.equal(validateName('Has_Caps'), false);
+  assert.equal(validateName('x'.repeat(32)), false);
+  assert.equal(validateName(undefined), false);
+});
+
+test('user-data: installs the profile packages and authorises the ssh key', () => {
+  const ud = userData({ name: 'box', profile: 'docker', sshPublicKey: 'ssh-ed25519 AAAA test' });
+  assert.ok(ud.startsWith('#cloud-config'));
+  assert.ok(ud.includes('ssh-ed25519 AAAA test'));
+  for (const p of PROFILES.docker.packages) assert.ok(ud.includes(p), `missing ${p}`);
+  assert.ok(ud.includes('/var/lib/vmctl-ready'));
+});
+
+test('android profile adds JDK and still includes docker', () => {
+  const ud = userData({ name: 'droid', profile: 'android', sshPublicKey: 'k' });
+  assert.ok(ud.includes('openjdk17-jdk'));
+  assert.ok(ud.includes('docker'));
+});
+
+test('cli parser: flags, positionals and -- passthrough', () => {
+  const a = parse(['box', '--cpus', '4', '--no-start']);
+  assert.deepEqual(a.pos, ['box']);
+  assert.equal(a.flags.cpus, '4');
+  assert.equal(a.flags['no-start'], true);
+  const b = parse(['box', '--', 'docker', 'ps', '-a']);
+  assert.deepEqual(b.flags._rest, ['docker', 'ps', '-a']);
+});
+
+test('desktop user-data: X display, session bus, uinput access, CUA Driver install', () => {
+  const ud = userData({ name: 'desk', profile: 'desktop', sshPublicKey: 'ssh-ed25519 AAAA desk' });
+  assert.ok(ud.includes('ubuntu'));
+  assert.ok(ud.includes('/etc/X11/xorg-vmctl.conf'));
+  assert.ok(ud.includes('/run/vmctl/bus'));
+  assert.ok(ud.includes('KERNEL=="uinput"'));
+  assert.ok(ud.includes('usermod -aG docker,input ubuntu'));
+  assert.ok(ud.includes('/usr/local/bin/vmctl-install-cua'));
+  assert.ok(ud.includes('telemetry disable'));
+});
