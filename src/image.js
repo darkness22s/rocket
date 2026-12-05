@@ -40,11 +40,15 @@ const CATALOG = {
 };
 
 // Checksum files come in two shapes: "<hash>  <file>" (one line) or a multi-file SUMS list.
-// Lines look like "<hash>  <file>" or "<hash> *<file>" (binary mode marker).
+// Accepts "<hash>  <file>", "<hash> *<file>" (binary marker), and a bare "<hash>" file (Alpine's .sha512).
 function expectedHash(sumsText, fileName) {
-  for (const line of sumsText.split('\n')) {
-    const [hash, name] = line.trim().split(/\s+/);
+  const lines = sumsText.split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const [hash, name] = line.split(/\s+/);
     if (hash && name && name.replace(/^\*/, '') === fileName) return hash;
+  }
+  if (lines.length === 1 && /^[0-9a-f]+$/i.test(lines[0].split(/\s+/)[0])) {
+    return lines[0].split(/\s+/)[0];
   }
   return null;
 }

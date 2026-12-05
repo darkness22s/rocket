@@ -47,3 +47,11 @@ test('desktop user-data: X display, session bus, uinput access, CUA Driver insta
   assert.ok(ud.includes('/usr/local/bin/vmctl-install-cua'));
   assert.ok(ud.includes('telemetry disable'));
 });
+
+test('checksums: bare-hash file (Alpine) and SUMS list (Ubuntu) both parse', () => {
+  const { expectedHash } = require('../src/image');
+  assert.equal(expectedHash('abc123\n', 'x.qcow2'), 'abc123');
+  const sums = '04e8f2 *noble-server-cloudimg-amd64.img\nbeef  other.img\n';
+  assert.equal(expectedHash(sums, 'noble-server-cloudimg-amd64.img'), '04e8f2');
+  assert.equal(expectedHash(sums, 'missing.img'), null);
+});

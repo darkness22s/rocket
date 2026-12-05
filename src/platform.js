@@ -59,7 +59,10 @@ function pickAccel(guestArch, qemu) {
   else if (OS === 'darwin') want = 'hvf';
   else if (fs.existsSync('/dev/kvm') && canUse('/dev/kvm')) want = 'kvm';
   if (want === 'tcg' || !qemu) return 'tcg';
-  const help = spawnSync(qemu, ['-accel', 'help'], { encoding: 'utf8' }).stdout || '';
+  // Bounded and with stdin closed: a probe must never hang `vmctl doctor`.
+  const help = spawnSync(qemu, ['-accel', 'help'], {
+    encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  }).stdout || '';
   return help.split(/\s+/).includes(want) ? want : 'tcg';
 }
 
