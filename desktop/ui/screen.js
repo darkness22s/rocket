@@ -90,33 +90,61 @@ function detachListeners() {
 
 // Opens the live view inside `target`. `wsUrl` is the daemon's /vms/{name}/screen WebSocket,
 // `password` is the per-VM VNC password from /vms/{name}/screen-info. Calls onStatus(text, isError).
+// The view keeps retrying while it is open: a desktop VM may still be booting, and the stream can drop
+// when the guest's VNC server restarts. A password refusal is not retried.
+const RETRY_MS = 2000;
+let session = null;
+
+function connect() {
+  const s = session;
+  if (!s) return;
+  s.container.innerHTML = '';
+  const r = new RFB(s.container, s.wsUrl, { credentials: { password: s.password } });
+  rfb = r;
+  r.scaleViewport = true;
+  r.resizeSession = false;
+  r.viewOnly = false;
+  r.addEventListener('connect', () => {
+    s.connected = true;
+    s.onStatus && s.onStatus('Live. Click the screen to take control; Esc to release.', false);
+  });
+  r.addEventListener('securityfailure', (e) => {
+    s.failed = true;
+    s.onStatus && s.onStatus(`Screen refused the connection (${e.detail.reason}).`, true);
+  });
+  r.addEventListener('disconnect', () => {
+    if (rfb !== r || !session) return; // replaced or closed on purpose
+    rfb = null;
+    if (s.failed) return;
+    s.onStatus && s.onStatus(s.connected ? 'Screen stream lost. Reconnecting…' : 'Waiting for the screen…', true);
+    s.retryTimer = setTimeout(connect, RETRY_MS);
+  });
+}
+
 function open(target, { wsUrl, password, onStatus }) {
   close();
   container = target;
   container.hidden = false;
   container.tabIndex = 0;
+  session = { container, wsUrl, password, onStatus, connected: false, failed: false, retryTimer: null };
   onStatus && onStatus('Connecting to the screen…', false);
-
-  rfb = new RFB(container, wsUrl, { credentials: { password } });
-  rfb.scaleViewport = true;
-  rfb.resizeSession = false;
-  rfb.viewOnly = false;
-  rfb.addEventListener('connect', () => onStatus && onStatus('Live. Click the screen to take control; Esc to release.', false));
-  rfb.addEventListener('disconnect', (e) => {
-    onStatus && onStatus(e.detail.clean ? 'Screen stream ended.' : 'Screen stream lost.', !e.detail.clean);
-  });
-  rfb.addEventListener('securityfailure', (e) => onStatus && onStatus(`Screen refused the connection (${e.detail.reason}).`, true));
+  connect();
   attachListeners();
 }
 
 function close() {
   detachListeners();
+  if (session) {
+    clearTimeout(session.retryTimer);
+    session = null;
+  }
   if (document.pointerLockElement && container && document.pointerLockElement === container) {
     document.exitPointerLock();
   }
   if (rfb) {
-    rfb.disconnect();
+    const r = rfb;
     rfb = null;
+    r.disconnect();
   }
   if (container) {
     container.hidden = true;

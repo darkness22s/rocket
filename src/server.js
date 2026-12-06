@@ -11,6 +11,7 @@ const vm = require('./vm');
 const seed = require('./seed');
 const gui = require('./gui');
 const wsProxy = require('./wsProxy');
+const stats = require('./stats');
 
 // Webview origins used by the vmctl desktop app (Tauri on Windows uses http://tauri.localhost).
 const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
@@ -99,6 +100,10 @@ function startServer(port) {
 
       if (root !== 'vms') return send(res, 404, { error: 'not found' });
       const body = req.method === 'POST' ? await readBody(req) : {};
+
+      if (name && action === 'stats' && req.method === 'GET') {
+        return send(res, 200, await stats.sample(name));
+      }
 
       if (name && action === 'screen-info' && req.method === 'GET') {
         const v = vm.readVm(name);

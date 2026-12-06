@@ -55,3 +55,17 @@ test('checksums: bare-hash file (Alpine) and SUMS list (Ubuntu) both parse', () 
   assert.equal(expectedHash(sums, 'noble-server-cloudimg-amd64.img'), '04e8f2');
   assert.equal(expectedHash(sums, 'missing.img'), null);
 });
+
+test('desktop user-data: the VNC password is written as a quoted string', () => {
+  // A base64url password can be all digits; unquoted YAML would turn it into a number.
+  const ud = userData({ name: 'desk', profile: 'desktop', sshPublicKey: 'k', vncPassword: '1234567890123456' });
+  assert.ok(ud.includes('    content: "1234567890123456"'));
+});
+
+test('stats: ps and Get-Process CPU time formats parse to seconds', () => {
+  const { parseCpuTime } = require('../src/stats');
+  assert.equal(parseCpuTime('0:01.50'), 1.5);
+  assert.equal(parseCpuTime('12:34:56'), 45296);
+  assert.equal(parseCpuTime('1-02:00:00'), 93600);
+  assert.equal(parseCpuTime('garbage'), null);
+});

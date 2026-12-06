@@ -15,14 +15,19 @@ function acceptKey(key) {
 }
 
 // Writes the 101 response. Returns false (and writes nothing) when the request is not a WebSocket upgrade.
+// noVNC asks for the "binary" subprotocol; the server must echo it back or the client treats the handshake as failed.
 function completeHandshake(req, socket) {
   const key = req.headers['sec-websocket-key'];
   const upgrade = String(req.headers.upgrade || '').toLowerCase();
   if (!key || upgrade !== 'websocket' || req.headers['sec-websocket-version'] !== '13') return false;
+  const requested = String(req.headers['sec-websocket-protocol'] || '')
+    .split(',').map((s) => s.trim()).filter(Boolean);
+  const protocol = requested.includes('binary') ? 'Sec-WebSocket-Protocol: binary\r\n' : '';
   socket.write(
     'HTTP/1.1 101 Switching Protocols\r\n' +
       'Upgrade: websocket\r\n' +
       'Connection: Upgrade\r\n' +
+      protocol +
       `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
   );
   return true;

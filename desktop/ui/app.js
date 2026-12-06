@@ -89,10 +89,20 @@
     all('.scr').forEach(function (s) { s.classList.toggle('on', s.id === id); });
   }
 
+  // Resource charts poll the daemon's stats for the selected machine (charts.js).
+  function syncCharts(vm) {
+    if (!window.VmCharts) return;
+    if (!vm) return window.VmCharts.update(null);
+    window.VmCharts.update(vm.name, vm.running, function () {
+      return api('GET', '/vms/' + encodeURIComponent(vm.name) + '/stats');
+    });
+  }
+
   function renderMain() {
     var vm = current();
     var has = !!vm;
     syncLiveScreen(vm);
+    syncCharts(vm);
     $('liveScreenBtn').hidden = !(has && vm.running && vm.profile === 'desktop');
     $('stopBtn').hidden = !(has && vm.running);
     $('rmBtn').hidden = !has;

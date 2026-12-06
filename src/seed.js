@@ -179,7 +179,7 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     block(VNC_UNIT, '      '),
     '  - path: /etc/vmctl-vnc.pass',
     '    permissions: "0600"',
-    `    content: ${vncPassword}`,
+    `    content: "${vncPassword}"`, // quoted: a base64url value must stay a string in YAML
     '  - path: /usr/local/bin/vmctl-install-cua',
     '    permissions: "0755"',
     '    content: |',
