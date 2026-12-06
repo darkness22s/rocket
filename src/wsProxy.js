@@ -15,7 +15,8 @@ function acceptKey(key) {
 }
 
 // Writes the 101 response. Returns false (and writes nothing) when the request is not a WebSocket upgrade.
-// noVNC asks for the "binary" subprotocol; the server must echo it back or the client treats the handshake as failed.
+// A client that offers the "binary" subprotocol must get it back, or it fails the handshake (RFC 6455 4.1).
+// The vendored noVNC sends no subprotocol by default, so this path is only a safety net.
 function completeHandshake(req, socket) {
   const key = req.headers['sec-websocket-key'];
   const upgrade = String(req.headers.upgrade || '').toLowerCase();

@@ -920,8 +920,11 @@
 .vm-screen.locked { cursor: none; }
 /* `display` above would override the hidden attribute: keep hidden stream and screenshot slots out of layout. */
 .vm-screen[hidden], .term img[hidden] { display: none; }
-/* While the live stream is shown, it fills the terminal area edge to edge. */
+/* While the live stream is shown, it fills the terminal area edge to edge and the screenshot and text output leave layout.
+   The stream lives inside #term, so #term itself must stay visible (hiding it hid the stream). */
 .scr-live .term:has(> .vm-screen:not([hidden])) { padding: 0; }
+.scr-live .term:has(> .vm-screen:not([hidden])) > img,
+.scr-live .term:has(> .vm-screen:not([hidden])) > pre { display: none; }
 
 /* Resource charts (charts.js). Series use categorical slots 1 and 2 from the dataviz palette. */
 :root { --rc-1: #257de0; --rc-2: #f47230; }

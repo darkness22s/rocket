@@ -306,7 +306,6 @@
   function stopLiveScreen() {
     if (window.VmScreen) window.VmScreen.close();
     $('vmScreen').hidden = true;
-    $('term').hidden = false;
     liveScreenVm = null;
   }
 
@@ -325,7 +324,6 @@
       var info = await api('GET', '/vms/' + encodeURIComponent(vm.name) + '/screen-info');
       var wsUrl = base.replace(/^http/, 'ws') + '/vms/' + encodeURIComponent(vm.name) +
         '/screen?token=' + encodeURIComponent(token);
-      $('term').hidden = true;
       $('vmScreen').hidden = false;
       liveScreenVm = vm.name;
       window.VmScreen.open($('vmScreen'), {
