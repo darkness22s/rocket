@@ -11,6 +11,9 @@ const vm = require('./vm');
 const seed = require('./seed');
 const gui = require('./gui');
 
+// Webview origins used by the vmctl desktop app (Tauri on Windows uses http://tauri.localhost).
+const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
+
 function ensureToken() {
   fs.mkdirSync(P.dataDir(), { recursive: true });
   const f = path.join(P.dataDir(), 'token');
@@ -42,6 +45,18 @@ function readBody(req) {
 function startServer(port) {
   const token = ensureToken();
   const server = http.createServer(async (req, res) => {
+    // CORS only for the desktop app's webview origins. Any other origin gets no CORS headers.
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      return res.end();
+    }
     try {
       const url = new URL(req.url, 'http://localhost');
       const [root, name, action, sub] = url.pathname.split('/').filter(Boolean);
@@ -69,6 +84,16 @@ function startServer(port) {
         return send(res, 401, {
           error: `unauthorized. Send header "Authorization: Bearer <contents of ${path.join(P.dataDir(), 'token')}>"`,
         });
+      }
+
+      // Desktop app exit: stop every running VM cleanly, reply, then end the daemon.
+      if (root === 'shutdown' && req.method === 'POST') {
+        const running = vm.listVms().filter((v) => v.running).map((v) => v.name);
+        const results = await Promise.allSettled(running.map((n) => vm.stopVm(n)));
+        const failed = running.filter((_, i) => results[i].status === 'rejected');
+        send(res, 200, { stopped: running, failed });
+        res.on('finish', () => setTimeout(() => process.exit(0), 100));
+        return;
       }
 
       if (root !== 'vms') return send(res, 404, { error: 'not found' });

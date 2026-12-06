@@ -1,0 +1,16 @@
+{
+  "name": "vmctl-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "vmctl desktop app (Tauri). Packages the vmctl daemon as a single executable.",
+  "scripts": {
+    "build:daemon": "node daemon/build.mjs",
+    "tauri": "tauri",
+    "build:msi": "node daemon/build.mjs && tauri build --bundles msi"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "esbuild": "^0.25.0",
+    "postject": "^1.0.0-alpha.6"
+  }
+}
