@@ -50,38 +50,65 @@
 
   // ---------- rendering ----------
 
+  // Row elements are kept per machine name and updated in place on every poll. Rebuilding them
+  // would replay the row entrance animation (.settled .vm-row in index.html), which flickers.
+  var rowEls = {};
+
+  function makeRow(name) {
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'vm-row';
+    row.addEventListener('click', function () {
+      selected = name;
+      renderList();
+      renderMain();
+    });
+    var main = document.createElement('span');
+    main.className = 'vm-main';
+    var title = document.createElement('span');
+    title.className = 'vm-title';
+    var meta = document.createElement('span');
+    meta.className = 'vm-meta';
+    main.appendChild(title);
+    main.appendChild(meta);
+    row.appendChild(main);
+    return { el: row, title: title, meta: meta };
+  }
+
   function renderList() {
     var box = $('projs');
-    box.textContent = '';
+    var empty = box.querySelector('.side-empty');
     if (!vms.length) {
-      var empty = document.createElement('p');
-      empty.className = 'side-empty';
-      empty.textContent = 'No machines yet.';
-      box.appendChild(empty);
+      Object.keys(rowEls).forEach(function (name) { rowEls[name].el.remove(); delete rowEls[name]; });
+      if (!empty) {
+        empty = document.createElement('p');
+        empty.className = 'side-empty';
+        empty.textContent = 'No machines yet.';
+        box.appendChild(empty);
+      }
       return;
     }
+    if (empty) empty.remove();
+
+    var seen = {};
     vms.forEach(function (vm, i) {
-      var row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'vm-row' + (vm.name === selected ? ' on' : '');
-      row.style.setProperty('--i', String(i));
-      row.addEventListener('click', function () {
-        selected = vm.name;
-        renderList();
-        renderMain();
-      });
-      var main = document.createElement('span');
-      main.className = 'vm-main';
-      var title = document.createElement('span');
-      title.className = 'vm-title';
-      title.textContent = vm.name;
-      var meta = document.createElement('span');
-      meta.className = 'vm-meta';
-      meta.textContent = vm.profile + ' · ' + (vm.running ? 'running' : 'stopped');
-      main.appendChild(title);
-      main.appendChild(meta);
-      row.appendChild(main);
-      box.appendChild(row);
+      var entry = rowEls[vm.name];
+      if (!entry) {
+        entry = makeRow(vm.name);
+        rowEls[vm.name] = entry;
+      }
+      seen[vm.name] = true;
+      entry.el.style.setProperty('--i', String(i));
+      entry.el.className = 'vm-row' + (vm.name === selected ? ' on' : '');
+      if (entry.title.textContent !== vm.name) entry.title.textContent = vm.name;
+      var meta = vm.profile + ' · ' + (vm.running ? 'running' : 'stopped');
+      if (entry.meta.textContent !== meta) entry.meta.textContent = meta;
+      if (box.children[i] !== entry.el) box.insertBefore(entry.el, box.children[i] || null);
+    });
+    Object.keys(rowEls).forEach(function (name) {
+      if (seen[name]) return;
+      rowEls[name].el.remove();
+      delete rowEls[name];
     });
   }
 
