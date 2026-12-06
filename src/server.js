@@ -10,6 +10,7 @@ const P = require('./platform');
 const vm = require('./vm');
 const seed = require('./seed');
 const gui = require('./gui');
+const wsProxy = require('./wsProxy');
 
 // Webview origins used by the vmctl desktop app (Tauri on Windows uses http://tauri.localhost).
 const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
@@ -99,6 +100,15 @@ function startServer(port) {
       if (root !== 'vms') return send(res, 404, { error: 'not found' });
       const body = req.method === 'POST' ? await readBody(req) : {};
 
+      if (name && action === 'screen-info' && req.method === 'GET') {
+        const v = vm.readVm(name);
+        if (!v) return send(res, 404, { error: 'unknown vm' });
+        if (v.profile !== 'desktop' || !v.vncPort) {
+          return send(res, 409, { error: 'the live screen needs a desktop machine (vmctl create <name> --profile desktop)' });
+        }
+        return send(res, 200, { vncPort: v.vncPort, vncPassword: v.vncPassword });
+      }
+
       if (name && action === 'gui') {
         if (req.method === 'GET' && sub === 'tools') return send(res, 200, await gui.listTools(name));
         if (req.method === 'POST' && sub === 'call') return send(res, 200, await gui.callTool(name, body.tool, body.args));
@@ -133,6 +143,27 @@ function startServer(port) {
 
   server.timeout = 0;        // creating a VM can take minutes (first image download)
   server.requestTimeout = 0;
+  // Live screen: a WebSocket that relays the desktop VM's VNC stream. Browsers cannot set headers on
+  // WebSocket connections, so the daemon token is passed as ?token= and checked here.
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    const url = new URL(req.url, 'http://localhost');
+    const [root, name, action] = url.pathname.split('/').filter(Boolean);
+    const origin = req.headers.origin;
+    if (root !== 'vms' || action !== 'screen' || (origin && !ALLOWED_ORIGINS.has(origin))) return socket.destroy();
+    if (url.searchParams.get('token') !== token) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      return socket.destroy();
+    }
+    const info = vm.listVms().find((x) => x.name === name);
+    if (!info || !info.running || !info.vncPort || info.profile !== 'desktop') {
+      socket.write('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');
+      return socket.destroy();
+    }
+    if (!wsProxy.completeHandshake(req, socket)) return socket.destroy();
+    wsProxy.relayToTcp(socket, head, '127.0.0.1', info.vncPort);
+  });
+
   server.listen(port, '127.0.0.1', () => {
     console.log(JSON.stringify({ listening: `http://127.0.0.1:${port}`, dataDir: P.dataDir(), tokenFile: path.join(P.dataDir(), 'token') }));
   });

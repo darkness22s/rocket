@@ -121,6 +121,22 @@ Restart=always
 WantedBy=multi-user.target
 `;
 
+// Live screen stream for the desktop app. x11vnc serves the same :0 display that CUA Driver uses.
+// It is only reachable through the QEMU port forward, which is bound to 127.0.0.1 on the host.
+const VNC_UNIT = `[Unit]
+Description=vmctl screen stream (x11vnc on :0)
+After=vmctl-session.service
+Requires=vmctl-xorg.service
+
+[Service]
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/x11vnc -display :0 -rfbport 5900 -forever -shared -noxdamage -quiet -passwdfile /etc/vmctl-vnc.pass
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+`;
+
 // Background keyboard input on X11 needs a virtual keyboard fed through /dev/uinput.
 const UINPUT_RULE = 'KERNEL=="uinput", GROUP="input", MODE="0660"\n';
 
@@ -132,11 +148,11 @@ curl -fsSL https://cua.ai/driver/install.sh | sudo -u ubuntu -H bash -s -- --no-
 sudo -u ubuntu -H /home/ubuntu/.local/bin/cua-driver telemetry disable || true
 `;
 
-function ubuntuUserData({ name, sshPublicKey }) {
+function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
   const pkgs = [
     'xserver-xorg-core', 'xserver-xorg-video-dummy', 'xinit', 'openbox', 'xterm',
     'at-spi2-core', 'dbus-x11', 'dbus-user-session', 'libxi6', 'x11-utils', 'xdotool',
-    'docker.io', 'git', 'curl', 'ca-certificates', 'jq',
+    'x11vnc', 'docker.io', 'git', 'curl', 'ca-certificates', 'jq',
   ].join(' ');
   return [
     '#cloud-config',
@@ -157,6 +173,13 @@ function ubuntuUserData({ name, sshPublicKey }) {
     '    permissions: "0644"',
     '    content: |',
     block(SESSION_UNIT, '      '),
+    '  - path: /etc/systemd/system/vmctl-vnc.service',
+    '    permissions: "0644"',
+    '    content: |',
+    block(VNC_UNIT, '      '),
+    '  - path: /etc/vmctl-vnc.pass',
+    '    permissions: "0600"',
+    `    content: ${vncPassword}`,
     '  - path: /usr/local/bin/vmctl-install-cua',
     '    permissions: "0755"',
     '    content: |',
@@ -168,7 +191,7 @@ function ubuntuUserData({ name, sshPublicKey }) {
     'runcmd:',
     `  - ["sh", "-c", "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkgs}"]`,
     '  - ["sh", "-c", "usermod -aG docker,input ubuntu; echo uinput > /etc/modules-load.d/vmctl-uinput.conf; modprobe uinput || true; udevadm control --reload; udevadm trigger /dev/uinput || true; systemctl enable --now docker"]',
-    '  - ["sh", "-c", "systemctl daemon-reload && systemctl enable --now vmctl-xorg.service && sleep 3 && systemctl enable --now vmctl-session.service"]',
+    '  - ["sh", "-c", "systemctl daemon-reload && systemctl enable --now vmctl-xorg.service && sleep 3 && systemctl enable --now vmctl-session.service && systemctl enable --now vmctl-vnc.service"]',
     '  - ["sh", "-c", "/usr/local/bin/vmctl-install-cua"]',
     '  - ["sh", "-c", "for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done; touch /var/lib/vmctl-ready"]',
     '',

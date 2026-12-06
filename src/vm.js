@@ -1,6 +1,7 @@
 'use strict';
 // VM lifecycle: create (overlay disk + ssh key), start/stop (QEMU + QMP), exec and wait (ssh).
 
+const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -59,7 +60,7 @@ function isAlive(pid) {
   }
 }
 function view(vm) {
-  const { keyPath, disk, sshPublicKey, ...rest } = vm; // eslint-disable-line no-unused-vars
+  const { keyPath, disk, sshPublicKey, vncPassword, ...rest } = vm; // eslint-disable-line no-unused-vars
   return {
     ...rest,
     running: isAlive(vm.pid),
@@ -105,7 +106,7 @@ function portFree(port) {
 }
 
 async function allocPorts(count) {
-  const used = new Set(listVms().flatMap((v) => [v.sshPort, v.qmpPort]));
+  const used = new Set(listVms().flatMap((v) => [v.sshPort, v.qmpPort, v.vncPort].filter(Boolean)));
   const out = [];
   for (let p = 2200; out.length < count; p++) {
     if (p > 65000) throw new HttpError(500, 'no free local ports');
@@ -181,10 +182,12 @@ async function create({ name, profile = 'docker', cpus = 2, memoryMB, diskGB, st
     const disk = path.join(dir, 'disk.qcow2');
     runOrThrow(P.findExe('qemu-img'), ['create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', base, disk, `${diskGB}G`]);
 
-    const [sshPort, qmpPort] = await allocPorts(2);
+    const [sshPort, qmpPort, vncPort] = await allocPorts(3);
+    // Per-VM VNC password. It only protects the screen stream from other local users on the host.
+    const vncPassword = crypto.randomBytes(12).toString('base64url');
     writeVm({
       name, profile, base: prof.base, user: prof.user, arch: P.HOST_ARCH, cpus, memoryMB, diskGB,
-      sshPort, qmpPort, apiPort, keyPath, disk, sshPublicKey,
+      sshPort, qmpPort, vncPort, vncPassword, apiPort, keyPath, disk, sshPublicKey,
       pid: null, createdAt: new Date().toISOString(),
     });
   } catch (e) {
@@ -209,7 +212,8 @@ function qemuArgs(vm, accel) {
     '-smp', String(vm.cpus),
     '-m', String(vm.memoryMB),
     '-drive', `file=${vm.disk},format=qcow2,if=virtio`,
-    '-netdev', `user,id=net0,hostfwd=tcp:127.0.0.1:${vm.sshPort}-:22`,
+    '-netdev',
+    `user,id=net0,hostfwd=tcp:127.0.0.1:${vm.sshPort}-:22${vm.vncPort ? `,hostfwd=tcp:127.0.0.1:${vm.vncPort}-:5900` : ''}`,
     '-device', 'virtio-net-pci,netdev=net0',
     // cloud-init NoCloud: the guest fetches its seed from the host API via the 10.0.2.2 gateway.
     '-smbios', `type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${vm.apiPort}/seed/${vm.name}/`,

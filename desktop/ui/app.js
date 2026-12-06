@@ -16,6 +16,7 @@
   var output = {};              // per-VM text shown in the terminal area
   var profile = 'docker';       // New VM dialog state
   var res = { cpus: 2, memoryMB: 2048 };
+  var liveScreenVm = null;      // VM name the live screen is open for (screen.js)
 
   // ---------- helpers ----------
 
@@ -91,6 +92,8 @@
   function renderMain() {
     var vm = current();
     var has = !!vm;
+    syncLiveScreen(vm);
+    $('liveScreenBtn').hidden = !(has && vm.running && vm.profile === 'desktop');
     $('stopBtn').hidden = !(has && vm.running);
     $('rmBtn').hidden = !has;
     $('sshBtn').hidden = !has;
@@ -245,6 +248,43 @@
   $('shotBtn').addEventListener('click', function () {
     var vm = current();
     if (vm && vm.running && vm.profile === 'desktop') showShot(vm.name);
+  });
+
+  // ---------- live screen (screen.js) ----------
+
+  function stopLiveScreen() {
+    if (window.VmScreen) window.VmScreen.close();
+    $('vmScreen').hidden = true;
+    $('term').hidden = false;
+    liveScreenVm = null;
+  }
+
+  // Closes the live view when its machine is stopped, removed, or no longer selected.
+  function syncLiveScreen(vm) {
+    if ($('vmScreen').hidden) return;
+    if (!vm || !vm.running || vm.name !== liveScreenVm) stopLiveScreen();
+  }
+
+  $('liveScreenBtn').addEventListener('click', async function () {
+    var vm = current();
+    if (!vm || !vm.running || vm.profile !== 'desktop') return;
+    if (!$('vmScreen').hidden) { stopLiveScreen(); return; }
+    if (!window.VmScreen) { note('The live screen module did not load.', true); return; }
+    try {
+      var info = await api('GET', '/vms/' + encodeURIComponent(vm.name) + '/screen-info');
+      var wsUrl = base.replace(/^http/, 'ws') + '/vms/' + encodeURIComponent(vm.name) +
+        '/screen?token=' + encodeURIComponent(token);
+      $('term').hidden = true;
+      $('vmScreen').hidden = false;
+      liveScreenVm = vm.name;
+      window.VmScreen.open($('vmScreen'), {
+        wsUrl: wsUrl,
+        password: info.vncPassword,
+        onStatus: function (msg, isErr) { note(msg, isErr); },
+      });
+    } catch (e) {
+      note(e.message || String(e), true);
+    }
   });
 
   // ---------- New VM dialog ----------
