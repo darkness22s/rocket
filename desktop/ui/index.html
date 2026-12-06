@@ -53,11 +53,12 @@
     --muted:#8a8a86;
     --side:#f4f4f2;
     --btn-idle:#d2d2d0;
-    --c1:#4b7cff;
-    --c2:#49a2ff;
+    /* c1/c2 and sky were blue. They follow the page ink and muted grey, so both themes stay readable. */
+    --c1:var(--ink);
+    --c2:var(--muted);
     --c3:#e85b83;
     --c4:#f2c34c;
-    --sky:#0ea5e9;
+    --sky:var(--muted);
     --em:#10b981;
     --amber:#d97706;
     --red:#ef4444;
@@ -634,8 +635,8 @@
   }
   /* Stacked bars: vanilla port of Bencho's StackedBars (MIT, bencho.dev/licence). */
   :root{
-    --stb-c1:#4b7cff;
-    --stb-c2:#49a2ff;
+    --stb-c1:var(--ink);
+    --stb-c2:var(--muted);
     --stb-c3:#e85b83;
     --stb-c4:#f2c34c;
   }
@@ -724,7 +725,7 @@
     transition:opacity .28s ease,transform .44s var(--spring),left .46s cubic-bezier(.3,1,.4,1),top .46s cubic-bezier(.3,1,.4,1);
   }
   .tour.on .tour-card{opacity:1;transform:none}
-  .tour-card::before{content:"";position:absolute;left:16px;top:-1.5px;height:3px;width:36px;border-radius:0 0 3px 3px;background:var(--tc,#4b7cff);transition:background .3s ease}
+  .tour-card::before{content:"";position:absolute;left:16px;top:-1.5px;height:3px;width:36px;border-radius:0 0 3px 3px;background:var(--tc,var(--ink));transition:background .3s ease}
   .tour-card::after{content:"";position:absolute;width:11px;height:11px;background:var(--panel);border:1px solid var(--line);transform:rotate(45deg) scale(1);z-index:-1;transition:opacity .2s ease}
   .tour-card[data-dir="down"]::after{bottom:-6.5px;left:50%;margin-left:-5.5px}
   .tour-card[data-dir="up"]::after{top:-6.5px;left:50%;margin-left:-5.5px}
@@ -878,9 +879,9 @@
 .scr-live .term:has(> .vm-screen:not([hidden])) > img,
 .scr-live .term:has(> .vm-screen:not([hidden])) > pre { display: none; }
 
-/* Resource charts (charts.js). Series use categorical slots 1 and 2 from the dataviz palette. */
-:root { --rc-1: #257de0; --rc-2: #f47230; }
-html.dark { --rc-1: #338ced; --rc-2: #e76624; }
+/* Resource charts (charts.js). Slot 1 is the page ink (neutral, no blue); slot 2 is the warm accent. */
+:root { --rc-1: var(--ink); --rc-2: #f47230; }
+html.dark { --rc-1: var(--ink); --rc-2: #e76624; }
 /* Below the top view: one column of cards, reached by scrolling the main area. */
 .charts { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
 .charts[hidden] { display: none; }
