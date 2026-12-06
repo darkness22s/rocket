@@ -498,11 +498,20 @@
   }
   .ssh-copy:hover .face{box-shadow:0 2px 5px rgba(25,25,23,.12)}
   .ssh-copy:active .face{transform:scale(.94)}
+  /* The top view (header, notice, screen) is one viewport tall; the charts sit below it and scroll into view. */
+  .main-view{
+    display:flex;
+    flex-direction:column;
+    height:100%;
+    min-height:440px;
+    flex-shrink:0;
+  }
   /* No frame: the live stream sits flush with the box edges. */
   .screen{
     position:relative;
     border-radius:0;
-    height:clamp(360px,56vh,600px);
+    flex:1 1 auto;
+    min-height:360px;
     background:var(--panel);
     border:0;
     overflow:hidden;
@@ -969,6 +978,7 @@ html.dark { --rc-1: #338ced; --rc-2: #e76624; }
   </aside>
 
   <main class="main">
+    <div class="main-view">
     <header class="main-head">
       <h1 class="main-title" id="mainTitle">No machine selected</h1>
       <button class="ssh-btn" id="sshBtn" type="button" aria-expanded="false" aria-controls="sshPop" hidden>
@@ -1022,6 +1032,7 @@ html.dark { --rc-1: #338ced; --rc-2: #e76624; }
         </form>
       </div>
     </section>
+    </div>
 
     <section class="charts" id="charts" aria-label="Machine resource usage" hidden>
       <article class="rc-card">
