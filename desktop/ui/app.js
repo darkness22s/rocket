@@ -170,13 +170,21 @@
     if (vm.profile === 'desktop' && !$('shot').getAttribute('src')) showShot(vm.name);
   }
 
+  // Last machine list rendered, as JSON. A poll that returns the same list leaves the view alone.
+  var vmsJson = null;
+
   async function refresh() {
+    var list;
     try {
-      vms = await api('GET', '/vms');
+      list = await api('GET', '/vms');
     } catch (e) {
       note(e.message, true);
       return;
     }
+    var json = JSON.stringify(list);
+    if (json === vmsJson) return;
+    vmsJson = json;
+    vms = list;
     if (selected && !vms.some(function (v) { return v.name === selected; })) selected = null;
     if (!selected && vms.length) selected = vms[0].name;
     renderList();
