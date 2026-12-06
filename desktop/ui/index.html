@@ -673,12 +673,6 @@
     stroke-linecap:round;
     fill:none;
   }
-  .charts{
-    display:flex;
-    flex-direction:column;
-    gap:16px;
-    margin-top:16px;
-  }
   .card{
     position:relative;
     border-radius:18px;
@@ -932,6 +926,7 @@
 /* Resource charts (charts.js). Series use categorical slots 1 and 2 from the dataviz palette. */
 :root { --rc-1: #257de0; --rc-2: #f47230; }
 html.dark { --rc-1: #338ced; --rc-2: #e76624; }
+/* Below the top view: one column of cards, reached by scrolling the main area. */
 .charts { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
 .charts[hidden] { display: none; }
 .rc-card { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px 12px; }
