@@ -20,9 +20,15 @@
 
   // ---------- helpers ----------
 
+  // Writes text only when it changed. Re-assigning the same text rebuilds the text node, which drops
+  // the user's selection and can move the scroll position of the terminal output.
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
   function note(msg, isErr) {
     var n = $('notice');
-    n.textContent = msg || '';
+    setText(n, msg || '');
     n.classList.toggle('err', !!isErr);
   }
 
@@ -50,38 +56,65 @@
 
   // ---------- rendering ----------
 
+  // Row elements are kept per machine name and updated in place on every poll. Rebuilding them
+  // would replay the row entrance animation (.settled .vm-row in index.html), which flickers.
+  var rowEls = {};
+
+  function makeRow(name) {
+    var row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'vm-row';
+    row.addEventListener('click', function () {
+      selected = name;
+      renderList();
+      renderMain();
+    });
+    var main = document.createElement('span');
+    main.className = 'vm-main';
+    var title = document.createElement('span');
+    title.className = 'vm-title';
+    var meta = document.createElement('span');
+    meta.className = 'vm-meta';
+    main.appendChild(title);
+    main.appendChild(meta);
+    row.appendChild(main);
+    return { el: row, title: title, meta: meta };
+  }
+
   function renderList() {
     var box = $('projs');
-    box.textContent = '';
+    var empty = box.querySelector('.side-empty');
     if (!vms.length) {
-      var empty = document.createElement('p');
-      empty.className = 'side-empty';
-      empty.textContent = 'No machines yet.';
-      box.appendChild(empty);
+      Object.keys(rowEls).forEach(function (name) { rowEls[name].el.remove(); delete rowEls[name]; });
+      if (!empty) {
+        empty = document.createElement('p');
+        empty.className = 'side-empty';
+        empty.textContent = 'No machines yet.';
+        box.appendChild(empty);
+      }
       return;
     }
+    if (empty) empty.remove();
+
+    var seen = {};
     vms.forEach(function (vm, i) {
-      var row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'vm-row' + (vm.name === selected ? ' on' : '');
-      row.style.setProperty('--i', String(i));
-      row.addEventListener('click', function () {
-        selected = vm.name;
-        renderList();
-        renderMain();
-      });
-      var main = document.createElement('span');
-      main.className = 'vm-main';
-      var title = document.createElement('span');
-      title.className = 'vm-title';
-      title.textContent = vm.name;
-      var meta = document.createElement('span');
-      meta.className = 'vm-meta';
-      meta.textContent = vm.profile + ' · ' + (vm.running ? 'running' : 'stopped');
-      main.appendChild(title);
-      main.appendChild(meta);
-      row.appendChild(main);
-      box.appendChild(row);
+      var entry = rowEls[vm.name];
+      if (!entry) {
+        entry = makeRow(vm.name);
+        rowEls[vm.name] = entry;
+      }
+      seen[vm.name] = true;
+      entry.el.style.setProperty('--i', String(i));
+      entry.el.className = 'vm-row' + (vm.name === selected ? ' on' : '');
+      if (entry.title.textContent !== vm.name) entry.title.textContent = vm.name;
+      var meta = vm.profile + ' · ' + (vm.running ? 'running' : 'stopped');
+      if (entry.meta.textContent !== meta) entry.meta.textContent = meta;
+      if (box.children[i] !== entry.el) box.insertBefore(entry.el, box.children[i] || null);
+    });
+    Object.keys(rowEls).forEach(function (name) {
+      if (seen[name]) return;
+      rowEls[name].el.remove();
+      delete rowEls[name];
     });
   }
 
@@ -110,46 +143,54 @@
     $('cmdForm').hidden = !(has && vm.running);
 
     if (!has) {
-      $('mainTitle').textContent = 'No machine selected';
-      $('deadTitle').textContent = 'No machine yet';
-      $('deadText').textContent = 'Create one with New VM.';
+      setText($('mainTitle'), 'No machine selected');
+      setText($('deadTitle'), 'No machine yet');
+      setText($('deadText'), 'Create one with New VM.');
       $('startBtn').hidden = true;
       showScreen('scrDead');
       return;
     }
 
-    $('mainTitle').textContent = vm.name;
-    $('sshCmd').textContent = vm.ssh;
-    $('sshHint').textContent = 'The key for this machine is stored in the vmctl data folder.';
-    $('liveName').textContent = vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB';
-    $('liveUptime').textContent = 'ssh port ' + vm.sshPort;
+    setText($('mainTitle'), vm.name);
+    setText($('sshCmd'), vm.ssh);
+    setText($('sshHint'), 'The key for this machine is stored in the vmctl data folder.');
+    setText($('liveName'), vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB');
+    setText($('liveUptime'), 'ssh port ' + vm.sshPort);
 
     if (phase === 'connecting') {
       showScreen('scrCon');
       return;
     }
     if (!vm.running) {
-      $('deadTitle').textContent = 'Machine is off';
-      $('deadText').textContent = 'Start it to open a live session.';
+      setText($('deadTitle'), 'Machine is off');
+      setText($('deadText'), 'Start it to open a live session.');
       $('startBtn').hidden = false;
       showScreen('scrDead');
       return;
     }
     showScreen('scrLive');
     $('shot').hidden = vm.profile !== 'desktop';
-    $('out').textContent = output[vm.name] || (vm.profile === 'desktop'
+    setText($('out'), output[vm.name] || (vm.profile === 'desktop'
       ? 'Type a line below to type it into the desktop. Use Refresh to take a screenshot.'
-      : 'Run a command below. Output appears here.');
+      : 'Run a command below. Output appears here.'));
     if (vm.profile === 'desktop' && !$('shot').getAttribute('src')) showShot(vm.name);
   }
 
+  // Last machine list rendered, as JSON. A poll that returns the same list leaves the view alone.
+  var vmsJson = null;
+
   async function refresh() {
+    var list;
     try {
-      vms = await api('GET', '/vms');
+      list = await api('GET', '/vms');
     } catch (e) {
       note(e.message, true);
       return;
     }
+    var json = JSON.stringify(list);
+    if (json === vmsJson) return;
+    vmsJson = json;
+    vms = list;
     if (selected && !vms.some(function (v) { return v.name === selected; })) selected = null;
     if (!selected && vms.length) selected = vms[0].name;
     renderList();
@@ -265,7 +306,6 @@
   function stopLiveScreen() {
     if (window.VmScreen) window.VmScreen.close();
     $('vmScreen').hidden = true;
-    $('term').hidden = false;
     liveScreenVm = null;
   }
 
@@ -284,7 +324,6 @@
       var info = await api('GET', '/vms/' + encodeURIComponent(vm.name) + '/screen-info');
       var wsUrl = base.replace(/^http/, 'ws') + '/vms/' + encodeURIComponent(vm.name) +
         '/screen?token=' + encodeURIComponent(token);
-      $('term').hidden = true;
       $('vmScreen').hidden = false;
       liveScreenVm = vm.name;
       window.VmScreen.open($('vmScreen'), {
