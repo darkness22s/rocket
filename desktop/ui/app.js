@@ -20,9 +20,15 @@
 
   // ---------- helpers ----------
 
+  // Writes text only when it changed. Re-assigning the same text rebuilds the text node, which drops
+  // the user's selection and can move the scroll position of the terminal output.
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
   function note(msg, isErr) {
     var n = $('notice');
-    n.textContent = msg || '';
+    setText(n, msg || '');
     n.classList.toggle('err', !!isErr);
   }
 
@@ -137,36 +143,36 @@
     $('cmdForm').hidden = !(has && vm.running);
 
     if (!has) {
-      $('mainTitle').textContent = 'No machine selected';
-      $('deadTitle').textContent = 'No machine yet';
-      $('deadText').textContent = 'Create one with New VM.';
+      setText($('mainTitle'), 'No machine selected');
+      setText($('deadTitle'), 'No machine yet');
+      setText($('deadText'), 'Create one with New VM.');
       $('startBtn').hidden = true;
       showScreen('scrDead');
       return;
     }
 
-    $('mainTitle').textContent = vm.name;
-    $('sshCmd').textContent = vm.ssh;
-    $('sshHint').textContent = 'The key for this machine is stored in the vmctl data folder.';
-    $('liveName').textContent = vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB';
-    $('liveUptime').textContent = 'ssh port ' + vm.sshPort;
+    setText($('mainTitle'), vm.name);
+    setText($('sshCmd'), vm.ssh);
+    setText($('sshHint'), 'The key for this machine is stored in the vmctl data folder.');
+    setText($('liveName'), vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB');
+    setText($('liveUptime'), 'ssh port ' + vm.sshPort);
 
     if (phase === 'connecting') {
       showScreen('scrCon');
       return;
     }
     if (!vm.running) {
-      $('deadTitle').textContent = 'Machine is off';
-      $('deadText').textContent = 'Start it to open a live session.';
+      setText($('deadTitle'), 'Machine is off');
+      setText($('deadText'), 'Start it to open a live session.');
       $('startBtn').hidden = false;
       showScreen('scrDead');
       return;
     }
     showScreen('scrLive');
     $('shot').hidden = vm.profile !== 'desktop';
-    $('out').textContent = output[vm.name] || (vm.profile === 'desktop'
+    setText($('out'), output[vm.name] || (vm.profile === 'desktop'
       ? 'Type a line below to type it into the desktop. Use Refresh to take a screenshot.'
-      : 'Run a command below. Output appears here.');
+      : 'Run a command below. Output appears here.'));
     if (vm.profile === 'desktop' && !$('shot').getAttribute('src')) showShot(vm.name);
   }
 
