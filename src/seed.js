@@ -24,7 +24,7 @@ const PROFILES = {
   desktop: {
     base: 'ubuntu',
     user: 'ubuntu',
-    description: 'Ubuntu 24.04 desktop session (Xorg + openbox + AT-SPI) with Docker and CUA Driver',
+    description: 'Ubuntu 24.04 desktop (Xorg + openbox, tint2 taskbar, Google Chrome, AT-SPI) with Docker and CUA Driver',
     memoryMB: 4096,
     diskGB: 25,
   },
@@ -101,7 +101,7 @@ WantedBy=multi-user.target
 // The desktop session owns one D-Bus session bus and one AT-SPI bus. Every agent-driven
 // process (cua-driver, apps) reads the same fixed address, so they all see the same desktop.
 const SESSION_UNIT = `[Unit]
-Description=vmctl desktop session (D-Bus, AT-SPI, openbox, xterm)
+Description=vmctl desktop session (D-Bus, AT-SPI, openbox, tint2, pcmanfm, xterm)
 After=vmctl-xorg.service
 Requires=vmctl-xorg.service
 
@@ -114,7 +114,7 @@ Environment=GTK_MODULES=gail:atk-bridge
 Environment=ACCESSIBILITY_ENABLED=1
 Environment=NO_AT_BRIDGE=0
 Environment=HOME=/home/ubuntu
-ExecStart=/bin/sh -c 'dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork --nopidfile & sleep 1; /usr/libexec/at-spi-bus-launcher --launch-immediately & sleep 1; openbox & xterm -fa Monospace -fs 11 & wait'
+ExecStart=/bin/sh -c 'dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork --nopidfile & sleep 1; /usr/libexec/at-spi-bus-launcher --launch-immediately & sleep 1; openbox & sleep 2; tint2 & pcmanfm --desktop & xterm -fa Monospace -fs 11 & wait'
 Restart=always
 
 [Install]
@@ -148,9 +148,200 @@ curl -fsSL https://cua.ai/driver/install.sh | sudo -u ubuntu -H bash -s -- --no-
 sudo -u ubuntu -H /home/ubuntu/.local/bin/cua-driver telemetry disable || true
 `;
 
+// Taskbar: tint2 at the bottom with app launchers, one button per running window, tray and clock.
+const TINT2_RC = `# vmctl taskbar (tint2)
+# Background definitions, numbered in order: 1 panel, 2 task, 3 active task, 4 iconified task, 5 clock
+rounded = 0
+border_width = 0
+background_color = #1f2430 100
+border_color = #1f2430 100
+
+rounded = 4
+border_width = 0
+background_color = #2d3445 100
+border_color = #2d3445 100
+
+rounded = 4
+border_width = 0
+background_color = #3e4a63 100
+border_color = #3e4a63 100
+
+rounded = 4
+border_width = 1
+background_color = #1f2430 100
+border_color = #3e4a63 100
+
+rounded = 0
+border_width = 0
+background_color = #1f2430 0
+border_color = #1f2430 0
+
+# Panel
+panel_monitor = all
+panel_position = bottom center horizontal
+panel_size = 100% 36
+panel_margin = 0 0
+panel_padding = 6 2 6
+panel_background_id = 1
+panel_dock = 0
+panel_layer = normal
+panel_items = LTSC
+
+# Launchers (.desktop files)
+launcher_padding = 6 3 4
+launcher_background_id = 0
+launcher_icon_size = 24
+launcher_item_app = /usr/local/share/applications/vmctl-apps.desktop
+launcher_item_app = /usr/local/share/applications/vmctl-browser.desktop
+launcher_item_app = /usr/local/share/applications/vmctl-terminal.desktop
+
+# Taskbar: running windows
+taskbar_mode = single_desktop
+taskbar_padding = 4 2 4
+taskbar_background_id = 0
+task_icon = 1
+task_text = 1
+task_centered = 1
+task_maximum_size = 200 36
+task_padding = 6 2 6
+task_background_id = 2
+task_active_background_id = 3
+task_iconified_background_id = 4
+task_font = Sans 9
+task_font_color = #d8dee9 100
+task_active_font_color = #ffffff 100
+task_iconified_font_color = #7b8496 100
+
+# Tray and clock
+systray = 1
+systray_padding = 4 2 4
+systray_background_id = 0
+systray_icon_size = 22
+time1_format = %H:%M
+time2_format = %a %d %b
+time1_font = Sans 10
+time2_font = Sans 8
+clock_font_color = #d8dee9 100
+clock_padding = 8 0
+clock_background_id = 5
+`;
+
+// Application menu. Right-click the desktop, or click the Applications launcher on the taskbar.
+const OPENBOX_MENU = `<?xml version="1.0" encoding="UTF-8"?>
+<openbox_menu xmlns="http://openbox.org/3.4/menu">
+<menu id="root-menu" label="Applications">
+  <item label="Google Chrome">
+    <action name="Execute"><execute>/usr/local/bin/vmctl-browser</execute></action>
+  </item>
+  <item label="Terminal">
+    <action name="Execute"><execute>xterm -fa Monospace -fs 11</execute></action>
+  </item>
+  <item label="Files">
+    <action name="Execute"><execute>pcmanfm</execute></action>
+  </item>
+  <separator />
+  <item label="Reconfigure">
+    <action name="Reconfigure" />
+  </item>
+  <item label="Log out">
+    <action name="Exit" />
+  </item>
+</menu>
+</openbox_menu>
+`;
+
+// pcmanfm draws the desktop: a solid wallpaper colour and the launchers in ~/Desktop.
+const PCMANFM_DESKTOP = `[*]
+wallpaper_mode=color
+wallpaper_common=1
+desktop_bg=#2b3a4a
+desktop_fg=#ffffff
+desktop_shadow=#000000
+desktop_font=Sans 11
+show_wm_menu=0
+sort=name;ascending;
+show_documents=0
+show_trash=0
+show_mounts=0
+`;
+
+const DESKTOP_BROWSER = `[Desktop Entry]
+Type=Application
+Name=Google Chrome
+Comment=Web browser
+Exec=/usr/local/bin/vmctl-browser %U
+Icon=google-chrome
+Terminal=false
+Categories=Network;WebBrowser;
+`;
+
+const DESKTOP_TERMINAL = `[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Terminal emulator
+Exec=xterm -fa Monospace -fs 11
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+`;
+
+// Taskbar launcher that opens the openbox root menu (the application menu).
+const DESKTOP_APPS = `[Desktop Entry]
+Type=Application
+Name=Applications
+Comment=Open the application menu
+Exec=openbox --menu root-menu
+Icon=applications-other
+Terminal=false
+Categories=System;
+`;
+
+// Opens Google Chrome. Falls back to Chromium (snap) where the Chrome package is not installed.
+const BROWSER_WRAPPER = `#!/bin/sh
+# Opens the browser installed by vmctl-install-browser.
+if command -v google-chrome-stable >/dev/null 2>&1; then
+  exec google-chrome-stable "$@"
+fi
+exec /snap/bin/chromium "$@"
+`;
+
+const INSTALL_BROWSER = `#!/bin/sh
+# Installs Google Chrome from Google's apt repository (amd64 only). Chromium from snap is the
+# fallback: it is used on arm64 guests and whenever the Chrome install fails. Runs as root.
+set -u
+if [ "$(dpkg --print-architecture)" = amd64 ]; then
+  if curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \\
+    && echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main' > /etc/apt/sources.list.d/google-chrome.list \\
+    && DEBIAN_FRONTEND=noninteractive apt-get update \\
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y google-chrome-stable; then
+    exit 0
+  fi
+  echo 'vmctl: Google Chrome install failed, falling back to Chromium' >&2
+  rm -f /etc/apt/sources.list.d/google-chrome.list
+fi
+snap install chromium
+`;
+
+// Copies the desktop config into the ubuntu home and places the launchers on the desktop.
+// Runs as root before the session starts. write_files runs before the ubuntu user exists on first boot,
+// so the files are staged under /etc/vmctl and copied here.
+const SETUP_DESKTOP = `#!/bin/sh
+# Copies the vmctl desktop config into /home/ubuntu. Runs as root before the session starts.
+set -eu
+H=/home/ubuntu
+install -d -o ubuntu -g ubuntu "$H/.config/tint2" "$H/.config/openbox" "$H/.config/pcmanfm/default" "$H/Desktop"
+install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/tint2rc "$H/.config/tint2/tint2rc"
+install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/openbox-menu.xml "$H/.config/openbox/menu.xml"
+install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/pcmanfm-desktop-items-0.conf "$H/.config/pcmanfm/default/desktop-items-0.conf"
+for app in vmctl-browser vmctl-terminal; do
+  install -o ubuntu -g ubuntu -m 0755 "/usr/local/share/applications/$app.desktop" "$H/Desktop/$app.desktop"
+done
+`;
+
 function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
   const pkgs = [
     'xserver-xorg-core', 'xserver-xorg-video-dummy', 'xinit', 'openbox', 'xterm',
+    'tint2', 'pcmanfm', 'gnupg',
     'at-spi2-core', 'dbus-x11', 'dbus-user-session', 'libxi6', 'x11-utils', 'xdotool',
     'x11vnc', 'docker.io', 'git', 'curl', 'ca-certificates', 'jq',
   ].join(' ');
@@ -188,11 +379,49 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     '    permissions: "0644"',
     '    content: |',
     block(UINPUT_RULE, '      '),
+    '  - path: /etc/vmctl/desktop/tint2rc',
+    '    permissions: "0644"',
+    '    content: |',
+    block(TINT2_RC, '      '),
+    '  - path: /etc/vmctl/desktop/openbox-menu.xml',
+    '    permissions: "0644"',
+    '    content: |',
+    block(OPENBOX_MENU, '      '),
+    '  - path: /etc/vmctl/desktop/pcmanfm-desktop-items-0.conf',
+    '    permissions: "0644"',
+    '    content: |',
+    block(PCMANFM_DESKTOP, '      '),
+    '  - path: /usr/local/share/applications/vmctl-browser.desktop',
+    '    permissions: "0644"',
+    '    content: |',
+    block(DESKTOP_BROWSER, '      '),
+    '  - path: /usr/local/share/applications/vmctl-terminal.desktop',
+    '    permissions: "0644"',
+    '    content: |',
+    block(DESKTOP_TERMINAL, '      '),
+    '  - path: /usr/local/share/applications/vmctl-apps.desktop',
+    '    permissions: "0644"',
+    '    content: |',
+    block(DESKTOP_APPS, '      '),
+    '  - path: /usr/local/bin/vmctl-browser',
+    '    permissions: "0755"',
+    '    content: |',
+    block(BROWSER_WRAPPER, '      '),
+    '  - path: /usr/local/bin/vmctl-install-browser',
+    '    permissions: "0755"',
+    '    content: |',
+    block(INSTALL_BROWSER, '      '),
+    '  - path: /usr/local/bin/vmctl-setup-desktop',
+    '    permissions: "0755"',
+    '    content: |',
+    block(SETUP_DESKTOP, '      '),
     'runcmd:',
     `  - ["sh", "-c", "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkgs}"]`,
     '  - ["sh", "-c", "usermod -aG docker,input ubuntu; echo uinput > /etc/modules-load.d/vmctl-uinput.conf; modprobe uinput || true; udevadm control --reload; udevadm trigger /dev/uinput || true; systemctl enable --now docker"]',
+    '  - ["/usr/local/bin/vmctl-setup-desktop"]',
     '  - ["sh", "-c", "systemctl daemon-reload && systemctl enable --now vmctl-xorg.service && sleep 3 && systemctl enable --now vmctl-session.service && systemctl enable --now vmctl-vnc.service"]',
     '  - ["sh", "-c", "/usr/local/bin/vmctl-install-cua"]',
+    '  - ["/usr/local/bin/vmctl-install-browser"]',
     '  - ["sh", "-c", "for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done; touch /var/lib/vmctl-ready"]',
     '',
   ].join('\n');
