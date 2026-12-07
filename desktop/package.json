@@ -1,8 +1,8 @@
 {
-  "name": "vmctl-desktop",
+  "name": "rocket-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "vmctl desktop app (Tauri). Packages the vmctl daemon as a single executable.",
+  "description": "Rocket desktop app (Tauri). Packages the Rocket daemon as a single executable.",
   "scripts": {
     "build:daemon": "node daemon/build.mjs",
     "tauri": "tauri",

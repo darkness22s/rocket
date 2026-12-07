@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// vmctl desktop backend. It does three things:
-//   1. make sure the vmctl daemon is running (starts the bundled sidecar if needed),
+// Rocket desktop backend. It does three things:
+//   1. make sure the Rocket daemon is running (starts the bundled sidecar if needed),
 //   2. read the daemon's API token so the UI can call the local API,
 //   3. copy the bundled vmctl skill into an agent's skills folder.
 // Everything else the UI does goes through the daemon's HTTP API.
@@ -60,7 +60,7 @@ fn daemon_path() -> Result<PathBuf, String> {
     if dev.exists() {
         return Ok(dev);
     }
-    Err("vmctl daemon executable not found; reinstall vmctl".into())
+    Err("Rocket daemon executable not found; reinstall Rocket".into())
 }
 
 #[tauri::command]
@@ -181,7 +181,7 @@ fn install_skill(app: AppHandle, target: String) -> Result<String, String> {
         .resolve("skills/vmctl", BaseDirectory::Resource)
         .map_err(|e| e.to_string())?;
     if !src.join("SKILL.md").exists() {
-        return Err("bundled skill is missing; reinstall vmctl".into());
+        return Err("bundled skill is missing; reinstall Rocket".into());
     }
     let dst = skill_target(&target)?;
     if dst.exists() {
@@ -206,7 +206,7 @@ fn main() {
             install_skill
         ])
         .build(tauri::generate_context!())
-        .expect("error while building vmctl");
+        .expect("error while building Rocket");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {

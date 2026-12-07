@@ -1,4 +1,6 @@
-# vmctl
+# Rocket
+
+> Rocket was previously called vmctl. The `vmctl` command and `bin/vmctl.js` still work: they run the same code as `rocket` and `bin/rocket.js`. The data folder keeps its old name (`vmctl`), so existing VMs keep working. Environment variables keep their `VMCTL_` prefix.
 
 Create small Linux VMs with Docker from one command. Works on **Windows, Linux and macOS**, x86_64 and arm64 hosts.
 Zero npm dependencies: it runs on Node 18+ and drives QEMU.
@@ -16,18 +18,18 @@ See [AGENTS.md](AGENTS.md) for the exact command set agents should use.
    - Fedora: `sudo dnf install qemu-system-x86 qemu-system-aarch64 qemu-img openssh-clients edk2-aarch64`
 2. Check the machine:
    ```
-   node bin/vmctl.js doctor
+   node bin/rocket.js doctor
    ```
-   Add `bin` to your PATH, or call it as `node /path/to/vmctl/bin/vmctl.js`.
+   Add `bin` to your PATH, or call it as `node /path/to/rocket/bin/rocket.js`.
 
 ## Use
 
 ```
-vmctl serve                              # terminal 1: keep running
-vmctl create build1                      # terminal 2
-vmctl wait build1
-vmctl exec build1 -- docker run --rm hello-world
-vmctl rm build1
+rocket serve                              # terminal 1: keep running
+rocket create build1                      # terminal 2
+rocket wait build1
+rocket exec build1 -- docker run --rm hello-world
+rocket rm build1
 ```
 
 ## Profiles
@@ -36,7 +38,7 @@ vmctl rm build1
 | --- | --- |
 | `docker` (default) | Alpine Linux, Docker, git, curl, bash |
 | `android` | `docker` plus JDK 17 for headless builds |
-| `desktop` | Ubuntu 24.04 with a real X11 desktop (Xorg, openbox, AT-SPI), Docker, and [CUA Driver](https://cua.ai/docs/cua-driver/quickstart) so agents can operate real GUI apps. Use `vmctl gui <name> tools` and `vmctl gui <name> call <tool> '<json>'`. |
+| `desktop` | Ubuntu 24.04 with a real X11 desktop (Xorg, openbox, AT-SPI), Docker, and [CUA Driver](https://cua.ai/docs/cua-driver/quickstart) so agents can operate real GUI apps. Use `rocket gui <name> tools` and `rocket gui <name> call <tool> '<json>'`. |
 
 Android Studio itself is not included. It is a roughly 1 GB GUI application and needs a desktop environment,
 which a small headless VM cannot provide.

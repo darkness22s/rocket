@@ -1,4 +1,4 @@
-// vmctl desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
+// Rocket desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
 // Only the daemon and the three backend commands (ensure_daemon, api_token, install_skill)
 // are used. There is no other network access.
 (function () {
@@ -153,7 +153,7 @@
 
     setText($('mainTitle'), vm.name);
     setText($('sshCmd'), vm.ssh);
-    setText($('sshHint'), 'The key for this machine is stored in the vmctl data folder.');
+    setText($('sshHint'), 'The key for this machine is stored in the Rocket data folder.');
     setText($('liveName'), vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB');
     setText($('liveUptime'), 'ssh port ' + vm.sshPort);
 
@@ -448,7 +448,7 @@
   // ---------- boot ----------
 
   async function boot() {
-    note('Starting the vmctl daemon...');
+    note('Starting the Rocket daemon...');
     try {
       await T.invoke('ensure_daemon');
       base = await T.invoke('api_base');

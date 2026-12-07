@@ -88,7 +88,7 @@ function getVm(name) {
 // ---------- helpers ----------
 
 function runOrThrow(exe, args) {
-  if (!exe) throw new HttpError(500, 'required tool not found; run `vmctl doctor`');
+  if (!exe) throw new HttpError(500, 'required tool not found; run `rocket doctor`');
   const r = spawnSync(exe, args, { encoding: 'utf8', windowsHide: true });
   if (r.status !== 0) {
     throw new HttpError(500, `${path.basename(exe)} failed: ${(r.stderr || r.stdout || '').trim()}`);
@@ -204,7 +204,7 @@ function qemuArgs(vm, accel) {
     args.push('-machine', `q35,accel=${accel}`);
   } else {
     const fw = P.uefiFirmware();
-    if (!fw) throw new HttpError(500, 'no UEFI firmware found for aarch64; set VMCTL_UEFI or run `vmctl doctor`');
+    if (!fw) throw new HttpError(500, 'no UEFI firmware found for aarch64; set VMCTL_UEFI or run `rocket doctor`');
     args.push('-machine', `virt,accel=${accel}`, '-bios', fw);
   }
   args.push(
@@ -232,7 +232,7 @@ async function startVm(name) {
   const vm = mustGet(name);
   if (isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is already running`);
   const qemu = P.findExe(`qemu-system-${vm.arch}`);
-  if (!qemu) throw new HttpError(500, `qemu-system-${vm.arch} not found; run \`vmctl doctor\``);
+  if (!qemu) throw new HttpError(500, `qemu-system-${vm.arch} not found; run \`rocket doctor\``);
 
   // Try hardware acceleration first, then fall back to pure emulation if QEMU exits immediately.
   const accels = [...new Set([P.pickAccel(vm.arch, qemu), 'tcg'])];
@@ -310,7 +310,7 @@ function execIn(name, command, timeoutSec = 600) {
   const vm = mustGet(name);
   if (!isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is not running`);
   const ssh = P.findExe('ssh');
-  if (!ssh) throw new HttpError(500, 'ssh not found; run `vmctl doctor`');
+  if (!ssh) throw new HttpError(500, 'ssh not found; run `rocket doctor`');
   return new Promise((resolve, reject) => {
     const child = spawn(ssh, sshArgs(vm, command), { windowsHide: true });
     let stdout = '';

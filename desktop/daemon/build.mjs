@@ -1,4 +1,4 @@
-// Builds the vmctl daemon into one Windows executable that Tauri ships as a sidecar.
+// Builds the Rocket daemon into one Windows executable that Tauri ships as a sidecar.
 //   1. bundle ../src + daemon/entry.js into one CommonJS file (esbuild, dev-time only)
 //   2. make a Node single-executable blob (node --experimental-sea-config)
 //   3. copy node.exe and inject the blob (postject)
