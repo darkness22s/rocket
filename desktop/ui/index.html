@@ -841,11 +841,6 @@
   .notice.err{color:#b42318}
   .term{padding:0;overflow:auto}
   .term img{display:block;width:100%;height:auto}
-  .term pre{margin:0;padding:12px 14px;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;color:var(--ink)}
-  .cmd-form{display:flex;gap:8px;margin-top:10px}
-  .cmd-form[hidden]{display:none}
-  .cmd-form input{flex:1;min-width:0;font-family:inherit;font-size:13px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink)}
-  .cmd-form button{font-family:inherit;font-weight:600;font-size:13px;padding:9px 16px;border-radius:10px;background:var(--ink);color:var(--paper)}
   .icon-btn{width:30px;height:30px;border-radius:9px;display:inline-grid;place-items:center;color:var(--muted)}
   .icon-btn:hover{background:var(--grav-2);color:var(--ink)}
   .icon-btn svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -853,7 +848,7 @@
   .skills-tab{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;color:var(--ink);margin-left:auto;flex-shrink:0}
   .skills-tab svg{width:18px;height:18px}
   .skills-tab:hover,.skills-tab[aria-expanded="true"]{background:color-mix(in srgb, var(--ink) 6%, transparent)}
-  .skills-tab:focus-visible,.sk-opt:focus-visible,.sk-install:focus-visible,.cmd-form input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .skills-tab:focus-visible,.sk-opt:focus-visible,.sk-install:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   .sk-panel{position:fixed;left:14px;bottom:64px;width:300px;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 12px 32px rgba(25,25,23,.12);z-index:30}
   .sk-panel[hidden]{display:none}
   .sk-panel h3{font-size:14px;font-weight:700;margin-bottom:2px}
@@ -873,11 +868,10 @@
 .vm-screen.locked { cursor: none; }
 /* `display` above would override the hidden attribute: keep hidden stream and screenshot slots out of layout. */
 .vm-screen[hidden], .term img[hidden] { display: none; }
-/* While the live stream is shown, it fills the terminal area edge to edge and the screenshot and text output leave layout.
+/* While the live stream is shown, it fills the terminal area edge to edge and the screenshot leaves layout.
    The stream lives inside #term, so #term itself must stay visible (hiding it hid the stream). */
 .scr-live .term:has(> .vm-screen:not([hidden])) { padding: 0; }
-.scr-live .term:has(> .vm-screen:not([hidden])) > img,
-.scr-live .term:has(> .vm-screen:not([hidden])) > pre { display: none; }
+.scr-live .term:has(> .vm-screen:not([hidden])) > img { display: none; }
 
 /* Resource charts (charts.js). Slot 1 is the page ink (neutral, no blue); slot 2 is the warm accent. */
 :root { --rc-1: var(--ink); --rc-2: #f47230; }
@@ -1011,12 +1005,7 @@ html.dark .scr-dead p.err { color: #f87171; }
         <div class="term" id="term">
           <div class="vm-screen" id="vmScreen" hidden></div>
           <img id="shot" alt="Desktop screenshot" hidden>
-          <pre id="out"></pre>
         </div>
-        <form class="cmd-form" id="cmdForm" hidden autocomplete="off">
-          <input id="cmdIn" type="text" placeholder="Command to run in the machine (or text to type on the desktop)" aria-label="Command">
-          <button type="submit">Run</button>
-        </form>
       </div>
     </section>
     </div>
