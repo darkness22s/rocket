@@ -24,7 +24,7 @@ vmctl rm build1
 
 | Command | Does |
 | --- | --- |
-| `vmctl create <name> [--profile docker\|android\|box] [--cpus N] [--memory MB] [--disk GB] [--no-start]` | Creates and starts a VM. Name: 2-31 chars, lowercase letters/digits/dashes, starts with a letter. `box` defaults to 1 CPU, 512 MB, 5 GB, and no Docker. |
+| `vmctl create <name> [--profile docker\|android\|box] [--cpus N] [--memory MB] [--disk GB] [--no-start]` | Creates and starts a VM. Name: 2-31 chars, lowercase letters/digits/dashes, starts with a letter. `box` defaults to 2 CPU, 2 GB, 5 GB, no Docker, and a small GUI with Chromium. |
 | `vmctl list` | All VMs and whether each is running. |
 | `vmctl info <name>` | One VM, including its ssh command. |
 | `vmctl start <name>` / `vmctl stop <name>` | Power on / clean ACPI shutdown (kills after 60 s). |
@@ -55,18 +55,19 @@ vmctl gui desk1 call type_text '{"pid":123,"window_id":456,"text":"ls -la\n"}'
 - Known limit (documented by CUA Driver): background input needs real Xorg plus `/dev/uinput`. The image uses a
   dummy-driver Xorg server, so this works here. Use `delivery_mode:"foreground"` only if background input fails.
 
-## Boxes: small machines for headless work
+## Boxes: small machines with a browser
 
 ```
-vmctl create b1 --profile box          # 1 CPU, 512 MB RAM, 5 GB disk, no Docker
+vmctl create b1 --profile box          # 2 CPU, 2 GB RAM, 5 GB disk, no Docker, Chromium
 vmctl exec b1 -- uname -a
 vmctl stop b1 && vmctl rm b1
 ```
 
-- `box` is a plain Alpine guest with sshd and sudo. Use `docker` when you need Docker, `desktop` for GUI work.
+- `box` is an Alpine guest with sshd, sudo, a small X session (openbox, tint2 taskbar, xterm, desktop icons) and Chromium. The app shows its screen as Live screen. Use `docker` when you need Docker, `desktop` for CUA Driver GUI control.
 - A host runs at most 10 running boxes (`VMCTL_BOX_MAX`). A start is refused if the running boxes plus the new one would exceed the
   memory budget (`VMCTL_BOX_BUDGET_MB`, default 80% of host RAM). Each box counts its RAM plus 64 MB of overhead.
-- Boot is still a full VM boot plus first-boot apk install, so `wait` takes seconds to about a minute, not less.
+- Boot is still a full VM boot plus first-boot apk install. The GUI and Chromium add a few hundred MB to that install, so `wait` takes minutes on the first boot, not seconds.
+- Ten boxes at the 2 GB default need about 20.6 GB of host RAM (10 × (2048 + 64) MB). The budget error message states this.
 
 ## HTTP API (same thing, for programmatic use)
 

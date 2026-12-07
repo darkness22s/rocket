@@ -70,15 +70,22 @@ test('stats: ps and Get-Process CPU time formats parse to seconds', () => {
   assert.equal(parseCpuTime('garbage'), null);
 });
 
-test('box profile: small defaults and no Docker', () => {
+test('box profile: 2 vCPU, 2 GB defaults, no Docker, small GUI with a browser and a screen stream', () => {
+  const { hasScreen } = require('../src/seed');
   assert.equal(PROFILES.box.kind, 'box');
-  assert.equal(PROFILES.box.cpus, 1);
-  assert.equal(PROFILES.box.memoryMB, 512);
-  const ud = userData({ name: 'b1', profile: 'box', sshPublicKey: 'ssh-ed25519 AAAA box' });
+  assert.equal(PROFILES.box.cpus, 2);
+  assert.equal(PROFILES.box.memoryMB, 2048);
+  assert.equal(hasScreen('box'), true);
+  assert.equal(hasScreen('docker'), false);
+  const ud = userData({ name: 'b1', profile: 'box', sshPublicKey: 'ssh-ed25519 AAAA box', vncPassword: 'vnc-test-pass' });
   assert.ok(ud.includes('ssh-ed25519 AAAA box'));
   assert.ok(ud.includes('openssh'));
   assert.ok(ud.includes('/var/lib/vmctl-ready'));
   assert.ok(!ud.includes('docker'));
+  assert.ok(ud.includes('chromium'));
+  assert.ok(ud.includes('/usr/local/bin/vmctl-browser'));
+  assert.ok(ud.includes('x11vnc') && ud.includes('vmctl-vnc'));
+  assert.ok(ud.includes('vnc-test-pass'));
 });
 
 test('box capacity: at most maxBoxes running, and the memory budget counts guest RAM plus overhead', () => {

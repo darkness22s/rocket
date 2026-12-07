@@ -64,6 +64,7 @@ function view(vm) {
   return {
     ...rest,
     running: isAlive(vm.pid),
+    screen: seed.hasScreen(vm.profile), // the app shows a live screen for this VM
     ssh: `ssh -i ${keyPath} -p ${vm.sshPort} ${vm.user}@127.0.0.1`,
   };
 }
@@ -137,7 +138,8 @@ function boxCapacityError(runningBoxes, memoryMB, limits) {
   const used = runningBoxes.reduce((sum, b) => sum + b.memoryMB + BOX_OVERHEAD_MB, 0);
   const need = memoryMB + BOX_OVERHEAD_MB;
   if (used + need > limits.budgetMB) {
-    return `memory budget exceeded: running boxes use ${used} MB, this one needs ${need} MB, budget is ${limits.budgetMB} MB (VMCTL_BOX_BUDGET_MB)`;
+    const full = limits.maxBoxes * need; // RAM that maxBoxes boxes of this size need, overhead included
+    return `memory budget exceeded: running boxes use ${used} MB, this one needs ${need} MB, budget is ${limits.budgetMB} MB (VMCTL_BOX_BUDGET_MB). ${limits.maxBoxes} boxes of ${memoryMB} MB each need ${full} MB (${(full / 1024).toFixed(1)} GB) of host RAM`;
   }
   return null;
 }
@@ -248,8 +250,6 @@ function qemuArgs(vm, accel) {
     '-qmp', `tcp:127.0.0.1:${vm.qmpPort},server=on,wait=off`,
     '-display', 'none',
     '-monitor', 'none',
-    // A box has no screen: dropping the emulated VGA card saves its video memory on the host.
-    ...(vm.kind === 'box' ? ['-vga', 'none'] : []),
     // Explicit chardev form: the short "file:<path>" syntax breaks on Windows drive letters.
     '-chardev', `file,id=console0,path=${logPath(vm.name)}`,
     '-serial', 'chardev:console0',

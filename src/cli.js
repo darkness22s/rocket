@@ -9,7 +9,7 @@ const USAGE = `vmctl - small Linux VMs with Docker, on Windows, Linux and macOS
   vmctl doctor                          check this machine (QEMU, ssh, acceleration)
   vmctl serve [--port 7878]             start the daemon; keep it running
   vmctl create <name> [--profile docker|android|box] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
-                                        box: 1 CPU, 512 MB, 5 GB, no Docker; up to 10 running per host
+                                        box: 2 CPU, 2 GB, 5 GB, no Docker, small GUI with Chromium; up to 10 running per host
   vmctl list
   vmctl info <name>
   vmctl start <name>

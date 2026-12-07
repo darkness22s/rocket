@@ -108,8 +108,8 @@ function startServer(port) {
       if (name && action === 'screen-info' && req.method === 'GET') {
         const v = vm.readVm(name);
         if (!v) return send(res, 404, { error: 'unknown vm' });
-        if (v.profile !== 'desktop' || !v.vncPort) {
-          return send(res, 409, { error: 'the live screen needs a desktop machine (vmctl create <name> --profile desktop)' });
+        if (!seed.hasScreen(v.profile) || !v.vncPort) {
+          return send(res, 409, { error: 'the live screen needs a desktop or box machine (vmctl create <name> --profile desktop, or --profile box)' });
         }
         return send(res, 200, { vncPort: v.vncPort, vncPassword: v.vncPassword });
       }
@@ -161,7 +161,7 @@ function startServer(port) {
       return socket.destroy();
     }
     const info = vm.listVms().find((x) => x.name === name);
-    if (!info || !info.running || !info.vncPort || info.profile !== 'desktop') {
+    if (!info || !info.running || !info.vncPort || !seed.hasScreen(info.profile)) {
       socket.write('HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n');
       return socket.destroy();
     }

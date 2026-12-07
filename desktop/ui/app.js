@@ -136,7 +136,7 @@
     var has = !!vm;
     syncLiveScreen(vm);
     syncCharts(vm);
-    $('liveScreenBtn').hidden = !(has && vm.running && vm.profile === 'desktop');
+    $('liveScreenBtn').hidden = !(has && vm.running && vm.screen);
     $('stopBtn').hidden = !(has && vm.running);
     $('rmBtn').hidden = !has;
     $('sshBtn').hidden = !has;
@@ -317,7 +317,7 @@
 
   $('liveScreenBtn').addEventListener('click', async function () {
     var vm = current();
-    if (!vm || !vm.running || vm.profile !== 'desktop') return;
+    if (!vm || !vm.running || !vm.screen) return;
     if (!$('vmScreen').hidden) { stopLiveScreen(); return; }
     if (!window.VmScreen) { note('The live screen module did not load.', true); return; }
     try {
