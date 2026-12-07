@@ -5,6 +5,8 @@
 //   android - Alpine base plus JDK 17 for headless builds. Access as user "alpine".
 //   desktop - Ubuntu base with a real X display, AT-SPI accessibility, Docker and CUA Driver,
 //             so agents can drive real GUI apps. Access as user "ubuntu".
+//   box     - Minimal Alpine: sshd and sudo only, no Docker, no GUI. Small enough that one host
+//             runs up to 10 at once (see the memory budget in vm.js). Access as user "alpine".
 
 const ALPINE_COMMON = ['openssh', 'sudo', 'docker', 'docker-cli-compose', 'git', 'curl', 'bash'];
 
@@ -27,6 +29,16 @@ const PROFILES = {
     description: 'Ubuntu 24.04 desktop session (Xorg + openbox + AT-SPI) with Docker and CUA Driver',
     memoryMB: 4096,
     diskGB: 25,
+  },
+  box: {
+    kind: 'box', // lightweight: no Docker, no GUI, small defaults, counted against the host budget
+    base: 'alpine',
+    user: 'alpine',
+    description: 'Minimal Alpine box: sshd and sudo only (no Docker, no GUI). 1 vCPU, 512 MB RAM by default',
+    cpus: 1,
+    memoryMB: 512,
+    diskGB: 5,
+    packages: ['openssh', 'sudo'],
   },
 };
 
@@ -198,9 +210,33 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
   ].join('\n');
 }
 
+// Box: same access model as the docker profile, but no Docker and no addgroup. Ready as soon as sshd is up.
+function boxUserData({ name, sshPublicKey }) {
+  const user = PROFILES.box.user;
+  return [
+    '#cloud-config',
+    `hostname: ${name}`,
+    'ssh_pwauth: false',
+    'ssh_authorized_keys:',
+    `  - ${sshPublicKey}`,
+    'write_files:',
+    '  - path: /etc/sudoers.d/vmctl',
+    "    permissions: '0440'",
+    '    content: |',
+    `      ${user} ALL=(ALL) NOPASSWD: ALL`,
+    'runcmd:',
+    `  - ["sh", "-c", "apk update && apk add --no-cache ${PROFILES.box.packages.join(' ')}"]`,
+    '  - ["rc-update", "add", "sshd", "default"]',
+    '  - ["rc-service", "sshd", "restart"]',
+    '  - ["sh", "-c", "touch /var/lib/vmctl-ready"]',
+    '',
+  ].join('\n');
+}
+
 function userData(vm) {
   const profile = PROFILES[vm.profile];
   if (!profile) throw new Error(`unknown profile ${vm.profile}`);
+  if (profile.kind === 'box') return boxUserData(vm);
   return profile.base === 'ubuntu' ? ubuntuUserData(vm) : alpineUserData(vm);
 }
 

@@ -69,3 +69,39 @@ test('stats: ps and Get-Process CPU time formats parse to seconds', () => {
   assert.equal(parseCpuTime('1-02:00:00'), 93600);
   assert.equal(parseCpuTime('garbage'), null);
 });
+
+test('box profile: small defaults and no Docker', () => {
+  assert.equal(PROFILES.box.kind, 'box');
+  assert.equal(PROFILES.box.cpus, 1);
+  assert.equal(PROFILES.box.memoryMB, 512);
+  const ud = userData({ name: 'b1', profile: 'box', sshPublicKey: 'ssh-ed25519 AAAA box' });
+  assert.ok(ud.includes('ssh-ed25519 AAAA box'));
+  assert.ok(ud.includes('openssh'));
+  assert.ok(ud.includes('/var/lib/vmctl-ready'));
+  assert.ok(!ud.includes('docker'));
+});
+
+test('box capacity: at most maxBoxes running, and the memory budget counts guest RAM plus overhead', () => {
+  const { boxCapacityError, BOX_OVERHEAD_MB } = require('../src/vm');
+  const box = (memoryMB) => ({ memoryMB });
+  const nine = Array.from({ length: 9 }, () => box(512));
+  const ten = Array.from({ length: 10 }, () => box(512));
+  const roomy = { maxBoxes: 10, budgetMB: 100000 };
+
+  assert.equal(boxCapacityError(nine, 512, roomy), null, 'the 10th box is allowed');
+  assert.match(boxCapacityError(ten, 512, roomy), /allows 10/, 'the 11th box is refused by count');
+
+  const oneBoxOfBudget = 512 + BOX_OVERHEAD_MB;
+  assert.equal(boxCapacityError([], 512, { maxBoxes: 10, budgetMB: oneBoxOfBudget }), null);
+  assert.match(
+    boxCapacityError([box(512)], 512, { maxBoxes: 10, budgetMB: oneBoxOfBudget }),
+    /memory budget exceeded/,
+    'a second box does not fit the budget',
+  );
+});
+
+test('box limits: 10 boxes and 80% of host RAM by default, both overridable by env', () => {
+  const { boxLimits } = require('../src/vm');
+  assert.deepEqual(boxLimits({}, 8192), { maxBoxes: 10, budgetMB: 6553 });
+  assert.deepEqual(boxLimits({ VMCTL_BOX_MAX: '4', VMCTL_BOX_BUDGET_MB: '2000' }, 8192), { maxBoxes: 4, budgetMB: 2000 });
+});

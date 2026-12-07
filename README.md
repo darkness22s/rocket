@@ -37,6 +37,21 @@ vmctl rm build1
 | `docker` (default) | Alpine Linux, Docker, git, curl, bash |
 | `android` | `docker` plus JDK 17 for headless builds |
 | `desktop` | Ubuntu 24.04 with a real X11 desktop (Xorg, openbox, AT-SPI), Docker, and [CUA Driver](https://cua.ai/docs/cua-driver/quickstart) so agents can operate real GUI apps. Use `vmctl gui <name> tools` and `vmctl gui <name> call <tool> '<json>'`. |
+| `box` | Minimal Alpine with sshd and sudo only. No Docker, no GUI. Defaults to 1 vCPU, 512 MB RAM, 5 GB disk. Up to 10 can run per host; see [Boxes](#boxes). |
+
+## Boxes
+
+A box is a lightweight machine for small, headless jobs: `vmctl create b1 --profile box`.
+It is still a full QEMU VM with its own kernel, but it runs a bare Alpine with no Docker and no GUI, so it is much smaller than the other profiles.
+
+- Defaults: 1 vCPU, 512 MB RAM, 5 GB disk (copy-on-write overlay on the shared Alpine base).
+- `vmctl start` (and `create` without `--no-start`) refuses to start a box when the host is full. Two limits apply:
+  - At most 10 running boxes per host (`VMCTL_BOX_MAX`).
+  - A memory budget. Each running box counts its guest RAM plus 64 MB of QEMU overhead. The budget defaults to 80% of host RAM (`VMCTL_BOX_BUDGET_MB` overrides it).
+- Ready means sshd is up. `wait` does not check Docker for boxes.
+
+Trade-off: boxes save RAM and disk compared with the `docker` profile, but they are not containers. Each one has its own kernel, so
+isolation stays strong, but each still costs more memory than a container would. The budget is an estimate and is not measured.
 
 Android Studio itself is not included. It is a roughly 1 GB GUI application and needs a desktop environment,
 which a small headless VM cannot provide.
