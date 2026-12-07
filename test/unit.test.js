@@ -48,6 +48,18 @@ test('desktop user-data: X display, session bus, uinput access, CUA Driver insta
   assert.ok(ud.includes('telemetry disable'));
 });
 
+test('desktop user-data: tint2 taskbar is installed, has its config, and runs as its own unit after the session', () => {
+  const ud = userData({ name: 'desk', profile: 'desktop', sshPublicKey: 'k' });
+  assert.ok(ud.includes(' tint2 '), 'tint2 must be in the apt package list');
+  assert.ok(ud.includes('/etc/vmctl/desktop/tint2rc'));
+  assert.ok(ud.includes('/etc/systemd/system/vmctl-taskbar.service'));
+  assert.ok(ud.includes('ExecStart=/usr/bin/tint2 -c /home/ubuntu/.config/tint2/tint2rc'));
+  assert.ok(ud.includes('Environment=DISPLAY=:0'));
+  assert.ok(ud.includes('systemctl enable --now vmctl-taskbar.service'));
+  // The session no longer starts tint2 itself, so there is exactly one taskbar.
+  assert.ok(!ud.includes('tint2 & pcmanfm'));
+});
+
 test('checksums: bare-hash file (Alpine) and SUMS list (Ubuntu) both parse', () => {
   const { expectedHash } = require('../src/image');
   assert.equal(expectedHash('abc123\n', 'x.qcow2'), 'abc123');

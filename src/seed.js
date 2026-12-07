@@ -101,7 +101,7 @@ WantedBy=multi-user.target
 // The desktop session owns one D-Bus session bus and one AT-SPI bus. Every agent-driven
 // process (cua-driver, apps) reads the same fixed address, so they all see the same desktop.
 const SESSION_UNIT = `[Unit]
-Description=vmctl desktop session (D-Bus, AT-SPI, openbox, tint2, pcmanfm, xterm)
+Description=vmctl desktop session (D-Bus, AT-SPI, openbox, pcmanfm, xterm)
 After=vmctl-xorg.service
 Requires=vmctl-xorg.service
 
@@ -114,8 +114,30 @@ Environment=GTK_MODULES=gail:atk-bridge
 Environment=ACCESSIBILITY_ENABLED=1
 Environment=NO_AT_BRIDGE=0
 Environment=HOME=/home/ubuntu
-ExecStart=/bin/sh -c 'dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork --nopidfile & sleep 1; /usr/libexec/at-spi-bus-launcher --launch-immediately & sleep 1; openbox & sleep 2; tint2 & pcmanfm --desktop & xterm -fa Monospace -fs 11 & wait'
+ExecStart=/bin/sh -c 'dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --nofork --nopidfile & sleep 1; /usr/libexec/at-spi-bus-launcher --launch-immediately & sleep 1; openbox & sleep 2; pcmanfm --desktop & xterm -fa Monospace -fs 11 & wait'
 Restart=always
+
+[Install]
+WantedBy=multi-user.target
+`;
+
+// The taskbar is its own unit instead of a background child of the session shell. Inside the session
+// a tint2 that exits is never restarted and leaves no unit state behind, so the bar just disappears.
+// As a unit it waits for openbox, restarts on exit, and shows up in systemctl status.
+const TASKBAR_UNIT = `[Unit]
+Description=vmctl taskbar (tint2)
+After=vmctl-session.service
+Requires=vmctl-session.service
+PartOf=vmctl-session.service
+
+[Service]
+User=ubuntu
+Environment=DISPLAY=:0
+Environment=HOME=/home/ubuntu
+ExecStartPre=/bin/sh -c 'n=0; until pgrep -x openbox >/dev/null || [ $n -ge 30 ]; do n=$((n+1)); sleep 1; done'
+ExecStart=/usr/bin/tint2 -c /home/ubuntu/.config/tint2/tint2rc
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
@@ -370,6 +392,10 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     '    permissions: "0644"',
     '    content: |',
     block(VNC_UNIT, '      '),
+    '  - path: /etc/systemd/system/vmctl-taskbar.service',
+    '    permissions: "0644"',
+    '    content: |',
+    block(TASKBAR_UNIT, '      '),
     '  - path: /etc/vmctl-vnc.pass',
     '    permissions: "0600"',
     `    content: "${vncPassword}"`, // quoted: a base64url value must stay a string in YAML
@@ -422,6 +448,7 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     '  - ["sh", "-c", "usermod -aG docker,input ubuntu; echo uinput > /etc/modules-load.d/vmctl-uinput.conf; modprobe uinput || true; udevadm control --reload; udevadm trigger /dev/uinput || true; systemctl enable --now docker"]',
     '  - ["/usr/local/bin/vmctl-setup-desktop"]',
     '  - ["sh", "-c", "systemctl daemon-reload && systemctl enable --now vmctl-xorg.service && sleep 3 && systemctl enable --now vmctl-session.service && systemctl enable --now vmctl-vnc.service"]',
+    '  - ["sh", "-c", "systemctl enable --now vmctl-taskbar.service || true"]',
     '  - ["sh", "-c", "/usr/local/bin/vmctl-install-cua"]',
     '  - ["/usr/local/bin/vmctl-install-browser"]',
     '  - ["sh", "-c", "for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 2; done; touch /var/lib/vmctl-ready"]',
