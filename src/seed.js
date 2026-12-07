@@ -329,7 +329,9 @@ const SETUP_DESKTOP = `#!/bin/sh
 # Copies the vmctl desktop config into /home/ubuntu. Runs as root before the session starts.
 set -eu
 H=/home/ubuntu
-install -d -o ubuntu -g ubuntu "$H/.config/tint2" "$H/.config/openbox" "$H/.config/pcmanfm/default" "$H/Desktop"
+# install -d only applies -o/-g to the final argument; parents it creates are root-owned.
+# Pass every directory explicitly so ~/.config (used by Chrome) stays writable by ubuntu.
+install -d -o ubuntu -g ubuntu "$H/.config" "$H/.config/tint2" "$H/.config/openbox" "$H/.config/pcmanfm" "$H/.config/pcmanfm/default" "$H/Desktop"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/tint2rc "$H/.config/tint2/tint2rc"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/openbox-menu.xml "$H/.config/openbox/menu.xml"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/pcmanfm-desktop-items-0.conf "$H/.config/pcmanfm/default/desktop-items-0.conf"
