@@ -69,14 +69,30 @@ if [ "$PROFILE" = "desktop" ]; then
   file "$ARTIFACTS/desktop-full.png" 2>/dev/null || true
 
   step "background typing into the xterm"
-  PIDWID=$(python3 - "$ARTIFACTS/desktop-state.json" <<'PY'
+  # pcmanfm is full-screen and listed first, so pick the xterm by its app class (app=XTerm).
+  # Its title is set by the shell (for example "ubuntu@ci-desktop: /"), so it is not a reliable
+  # selector. The xterm starts after the desktop session, so poll the window list until it
+  # appears, for up to 120 seconds.
+  pick_xterm() {
+    python3 - "$1" <<'PY' 2>/dev/null || true
 import json, re, sys
-text = json.load(open(sys.argv[1]))["content"][0]["text"]
-m = re.search(r"pid=(\d+) window_id=(\d+)", text)
+try:
+    text = json.load(open(sys.argv[1]))["content"][0]["text"]
+except Exception:
+    text = ""
+m = re.search(r"pid=(\d+) window_id=(\d+).*app=XTerm$", text, re.M)
 print(f"{m.group(1)} {m.group(2)}" if m else "")
 PY
-)
-  [ -n "$PIDWID" ] || fail "no window found on the desktop"
+  }
+  PIDWID=""
+  DEADLINE=$(( $(date +%s) + 120 ))
+  while [ "$(date +%s)" -lt "$DEADLINE" ]; do
+    $ROCKET gui "$NAME" call get_desktop_state '{"screenshot_out_file":"/tmp/ci-desktop.png"}' > "$ARTIFACTS/xterm-state.json" || true
+    PIDWID=$(pick_xterm "$ARTIFACTS/xterm-state.json")
+    [ -n "$PIDWID" ] && break
+    sleep 2
+  done
+  [ -n "$PIDWID" ] || fail "no xterm window on the desktop after 120 seconds"
   read -r PID WID <<< "$PIDWID"
   $ROCKET gui "$NAME" call type_text "{\"pid\":$PID,\"window_id\":$WID,\"text\":\"echo ci-typed > /tmp/ci-typed.txt\n\"}" > "$ARTIFACTS/type.json"
   sleep 3
