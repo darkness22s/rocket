@@ -835,7 +835,7 @@
   /* vmctl additions */
   .side-empty{font-size:12px;color:var(--muted);padding:10px 12px}
   .main-head{display:flex;align-items:center;gap:8px;position:relative;flex-wrap:wrap}
-  .main-head .main-title{margin-right:auto}
+  .main-head .main-title{margin-right:0}
   .ssh-btn[hidden]{display:none}
   .notice{font-size:12px;color:var(--muted);min-height:18px;padding:0 2px 8px}
   .notice.err{color:#b42318}
@@ -902,6 +902,41 @@ html.dark { --rc-1: var(--ink); --rc-2: #e76624; }
 .rc-svg .rc-end { fill: var(--ink); font-weight: 600; }
 .rc-note { font-size: 11.5px; color: var(--muted); margin: 0; min-height: 16px; }
 .rc-note.err { color: #b42318; }
+
+/* Clarity pass: one state badge per machine, one status line per action, a list/detail split on narrow windows.
+   Badges use no animation, so a state change does not make the badge flash. */
+.main-name { display: flex; align-items: center; gap: 9px; min-width: 0; margin-right: auto; }
+.main-head .ssh-btn { margin-left: 0; }
+.vm-state {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px;
+  height: 18px; padding: 0 7px; border-radius: 999px;
+  font-size: 10px; font-weight: 600; letter-spacing: 0.01em; line-height: 1; white-space: nowrap;
+  color: var(--muted); background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.main-name .vm-state { height: 20px; font-size: 11px; }
+.vm-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.vm-state[hidden] { display: none; }
+.vm-state.st-running { color: #047857; background: color-mix(in srgb, var(--em) 14%, transparent); }
+.vm-state.st-starting, .vm-state.st-stopping, .vm-state.st-removing { color: #b45309; background: color-mix(in srgb, var(--amber) 14%, transparent); }
+.vm-state.st-stopped { color: var(--muted); }
+.vm-state.st-failed { color: #b42318; background: color-mix(in srgb, var(--red) 12%, transparent); }
+html.dark .vm-state.st-running { color: #34d399; }
+html.dark .vm-state.st-starting, html.dark .vm-state.st-stopping, html.dark .vm-state.st-removing { color: #fbbf24; }
+html.dark .vm-state.st-failed { color: #f87171; }
+.scr-dead p.err {
+  color: #b42318; font-size: 11.5px; text-align: left; max-width: 460px; max-height: 140px; overflow: auto;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Menlo, Consolas, monospace;
+}
+html.dark .scr-dead p.err { color: #f87171; }
+.back-btn { display: none; margin-right: 4px; }
+@media (max-width: 720px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { border-right: 0; }
+  .shell.show-detail .side { display: none; }
+  .shell:not(.show-detail) .main { display: none; }
+  .main { padding: 16px 16px 26px; }
+  .back-btn { display: inline-flex; }
+}
 </style>
 <body>
 <div class="shell settled" id="shell">
@@ -929,7 +964,11 @@ html.dark { --rc-1: var(--ink); --rc-2: #e76624; }
   <main class="main">
     <div class="main-view">
     <header class="main-head">
-      <h1 class="main-title" id="mainTitle">No machine selected</h1>
+      <button class="ssh-btn back-btn" id="backBtn" type="button" aria-label="Back to the machine list">&larr; Machines</button>
+      <div class="main-name">
+        <h1 class="main-title" id="mainTitle">No machine selected</h1>
+        <span class="vm-state" id="mainState" hidden></span>
+      </div>
       <button class="ssh-btn" id="sshBtn" type="button" aria-expanded="false" aria-controls="sshPop" hidden>
         ssh
         <svg class="ssh-ch" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5"/></svg>
@@ -958,7 +997,7 @@ html.dark { --rc-1: var(--ink); --rc-2: #e76624; }
         </button>
       </div>
       <div class="scr scr-con" id="scrCon">
-        <p>Connecting</p>
+        <p id="conText">Starting…</p>
       </div>
       <div class="scr scr-live" id="scrLive">
         <div class="scr-bar">
