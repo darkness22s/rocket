@@ -144,7 +144,7 @@ const INSTALL_CUA = `#!/bin/sh
 # Installs CUA Driver for the ubuntu user. Official installer: https://cua.ai/driver/install.sh
 set -eu
 curl -fsSL https://cua.ai/driver/install.sh | sudo -u ubuntu -H bash -s -- --no-connect --no-test
-# Telemetry is on by default upstream. vmctl ships with it off; flip it with: cua-driver telemetry enable
+# Telemetry is on by default upstream. Rocket ships with it off; flip it with: cua-driver telemetry enable
 sudo -u ubuntu -H /home/ubuntu/.local/bin/cua-driver telemetry disable || true
 `;
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "vmctl",
+  "productName": "Rocket",
   "version": "0.1.0",
-  "identifier": "dev.vmctl.desktop",
+  "identifier": "com.darkness22s.rocket",
   "build": {
     "frontendDist": "../ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "vmctl",
+        "title": "Rocket",
         "width": 1200,
         "height": 800,
         "minWidth": 900,

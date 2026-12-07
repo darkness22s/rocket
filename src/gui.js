@@ -31,7 +31,7 @@ function mcpExchange(name, requests, wantId, timeoutSec = 120) {
   const v = vm.readVm(name);
   if (!v) return Promise.reject(new vm.HttpError(404, `no such vm: ${name}`));
   const ssh = P.findExe('ssh');
-  if (!ssh) return Promise.reject(new vm.HttpError(500, 'ssh not found; run `vmctl doctor`'));
+  if (!ssh) return Promise.reject(new vm.HttpError(500, 'ssh not found; run `rocket doctor`'));
 
   return new Promise((resolve, reject) => {
     const child = spawn(ssh, sshCommand(v), { windowsHide: true });

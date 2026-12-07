@@ -1,9 +1,10 @@
 {
-  "name": "vmctl",
+  "name": "rocket",
   "version": "0.1.0",
-  "description": "Create and run small Linux VMs (Docker-ready) on Windows, Linux and macOS. Zero dependencies.",
+  "description": "Rocket: create and run small Linux VMs (Docker-ready) on Windows, Linux and macOS. Zero dependencies.",
   "license": "MIT",
   "bin": {
+    "rocket": "bin/rocket.js",
     "vmctl": "bin/vmctl.js"
   },
   "engines": {

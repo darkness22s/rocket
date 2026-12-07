@@ -4,20 +4,20 @@ const http = require('http');
 const path = require('path');
 const P = require('./platform');
 
-const USAGE = `vmctl - small Linux VMs with Docker, on Windows, Linux and macOS
+const USAGE = `rocket - small Linux VMs with Docker, on Windows, Linux and macOS
 
-  vmctl doctor                          check this machine (QEMU, ssh, acceleration)
-  vmctl serve [--port 7878]             start the daemon; keep it running
-  vmctl create <name> [--profile docker|android] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
-  vmctl list
-  vmctl info <name>
-  vmctl start <name>
-  vmctl stop <name>
-  vmctl wait <name> [--timeout 600]     block until Docker is ready inside the VM
-  vmctl exec <name> -- <shell command>  run a command inside the VM (over ssh, user "alpine", sudo ok)
-  vmctl gui <name> tools                list CUA Driver tools (desktop profile)
-  vmctl gui <name> call <tool> ['<json>'] run one CUA Driver tool in the VM's desktop
-  vmctl rm <name>                       stop and delete a VM
+  rocket doctor                         check this machine (QEMU, ssh, acceleration)
+  rocket serve [--port 7878]            start the daemon; keep it running
+  rocket create <name> [--profile docker|android] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
+  rocket list
+  rocket info <name>
+  rocket start <name>
+  rocket stop <name>
+  rocket wait <name> [--timeout 600]    block until Docker is ready inside the VM
+  rocket exec <name> -- <shell command> run a command inside the VM (over ssh, user "alpine", sudo ok)
+  rocket gui <name> tools               list CUA Driver tools (desktop profile)
+  rocket gui <name> call <tool> ['<json>'] run one CUA Driver tool in the VM's desktop
+  rocket rm <name>                      stop and delete a VM
 
 All commands print JSON. VMCTL_PORT changes the daemon port (default 7878).`;
 
@@ -55,10 +55,10 @@ function port() {
 }
 
 // Uses node:http rather than fetch: fetch (undici) aborts after 300s without headers,
-// and waits such as `vmctl wait` legitimately run longer than that.
+// and waits such as `rocket wait` legitimately run longer than that.
 function api(method, route, body) {
   const tokenFile = path.join(P.dataDir(), 'token');
-  if (!fs.existsSync(tokenFile)) return Promise.reject(new Error('vmctl daemon has never run. Start it with: vmctl serve'));
+  if (!fs.existsSync(tokenFile)) return Promise.reject(new Error('rocket daemon has never run. Start it with: rocket serve'));
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
   const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -84,7 +84,7 @@ function api(method, route, body) {
         });
       },
     );
-    req.on('error', () => reject(new Error('vmctl daemon is not running. Start it with: vmctl serve')));
+    req.on('error', () => reject(new Error('rocket daemon is not running. Start it with: rocket serve')));
     req.setTimeout(0);
     if (payload) req.write(payload);
     req.end();
@@ -162,7 +162,7 @@ async function main(argv) {
     case 'wait':
       return out(await api('POST', `/vms/${name}/wait?timeout=${num(flags.timeout) || 600}`));
     case 'exec': {
-      if (!command) throw new Error('usage: vmctl exec <name> -- <command>');
+      if (!command) throw new Error('usage: rocket exec <name> -- <command>');
       return out(await api('POST', `/vms/${name}/exec`, { command }));
     }
     case 'rm':
@@ -176,10 +176,10 @@ async function main(argv) {
         }
         return out(await api('POST', `/vms/${name}/gui/call`, { tool: pos[2], args }));
       }
-      throw new Error('usage: vmctl gui <name> tools | vmctl gui <name> call <tool> [\'<json args>\']');
+      throw new Error('usage: rocket gui <name> tools | rocket gui <name> call <tool> [\'<json args>\']');
     }
     default:
-      throw new Error(`unknown command "${cmd}". Run: vmctl help`);
+      throw new Error(`unknown command "${cmd}". Run: rocket help`);
   }
 }
 
