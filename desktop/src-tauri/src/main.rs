@@ -120,13 +120,49 @@ pub(crate) fn http_request(method: &str, path: &str, token: &str) -> Result<Stri
         method, path, PORT, token
     );
     s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-    let mut buf = String::new();
-    s.read_to_string(&mut buf).map_err(|e| e.to_string())?;
-    let status = buf.lines().next().unwrap_or("no response from daemon").to_string();
+    let mut buf = Vec::new();
+    s.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let split = buf.windows(4).position(|w| w == b"\r\n\r\n");
+    let (head, body) = match split {
+        Some(i) => (&buf[..i], &buf[i + 4..]),
+        None => (&buf[..], &buf[0..0]),
+    };
+    let head = String::from_utf8_lossy(head);
+    let status = head.lines().next().unwrap_or("no response from daemon").to_string();
     if !status.contains(" 200 ") {
         return Err(status);
     }
-    Ok(buf.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default())
+    // Node sends a body with no Content-Length as chunked (writeHead, then end), so the framing must be removed.
+    let chunked = head.lines().any(|l| {
+        let l = l.to_ascii_lowercase();
+        l.starts_with("transfer-encoding:") && l.contains("chunked")
+    });
+    let body = if chunked { decode_chunked(body)? } else { body.to_vec() };
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+// Removes HTTP/1.1 chunked framing: each chunk is "<hex size>\r\n<data>\r\n", ended by a zero-size chunk.
+fn decode_chunked(mut raw: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    loop {
+        let line_end = raw
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or("malformed chunked response from daemon")?;
+        let size_text = String::from_utf8_lossy(&raw[..line_end]);
+        let size_hex = size_text.split(';').next().unwrap_or("").trim();
+        let size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| "malformed chunk size from daemon".to_string())?;
+        raw = &raw[line_end + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        if raw.len() < size {
+            return Err("truncated chunked response from daemon".into());
+        }
+        out.extend_from_slice(&raw[..size]);
+        raw = raw.get(size + 2..).ok_or("malformed chunk end from daemon")?;
+    }
 }
 
 // The daemon writes its token file when it starts, so it can appear a moment after the port opens.
