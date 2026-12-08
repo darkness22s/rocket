@@ -131,6 +131,36 @@
     overflow:hidden;
     -webkit-font-smoothing:antialiased;
   }
+  /* Launch splash: shown until the backend has the daemon and the machine list (app.js boot). */
+  .splash{
+    position:fixed;
+    inset:0;
+    z-index:50;
+    display:none;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:14px;
+    background:var(--paper);
+  }
+  body.booting .splash{
+    display:flex;
+  }
+  body.booting .shell{
+    visibility:hidden;
+  }
+  .splash-spin{
+    width:22px;
+    height:22px;
+    border:2px solid var(--line);
+    border-top-color:var(--ink);
+    border-radius:50%;
+    animation:spin .8s linear infinite;
+  }
+  .splash-text{
+    font-size:14px;
+    color:var(--ink);
+  }
   button{
     font-family:inherit;
     border:0;
@@ -932,7 +962,11 @@ html.dark .scr-dead p.err { color: #f87171; }
   .back-btn { display: inline-flex; }
 }
 </style>
-<body>
+<body class="booting">
+<div class="splash" role="status">
+  <div class="splash-spin" aria-hidden="true"></div>
+  <p class="splash-text">Starting Rocket</p>
+</div>
 <div class="shell settled" id="shell">
   <aside class="side">
     <div class="side-head">

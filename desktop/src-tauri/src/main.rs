@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// Rocket desktop backend. It does three things:
+// Rocket desktop backend. It does four things:
 //   1. make sure the Rocket daemon is running (starts the bundled sidecar if needed),
 //   2. read the daemon's API token so the UI can call the local API,
-//   3. copy the bundled vmctl skill into an agent's skills folder.
+//   3. load the machine list at launch, so the UI has it at first render (see startup_status),
+//   4. copy the bundled vmctl skill into an agent's skills folder.
 // Everything else the UI does goes through the daemon's HTTP API.
 
 use std::fs;
@@ -21,6 +22,18 @@ use tauri::{AppHandle, Manager, RunEvent, State};
 // The daemon process this app started. Only that one is stopped on exit; a daemon that was
 // already running before the app launched belongs to someone else and is left alone.
 struct DaemonProc(Mutex<Option<Child>>);
+
+// What the launch-time startup has produced so far. The UI polls it through startup_status while
+// the splash shows. `vms` is the daemon's raw GET /vms JSON body.
+#[derive(Default)]
+struct StartupSnap {
+    done: bool,
+    error: Option<String>,
+    token: Option<String>,
+    vms: Option<String>,
+}
+
+struct StartupState(Mutex<StartupSnap>);
 
 const PORT: u16 = 7878;
 const DAEMON_NAME: &str = "vmctl-daemon.exe";
@@ -63,10 +76,10 @@ fn daemon_path() -> Result<PathBuf, String> {
     Err("Rocket daemon executable not found; reinstall Rocket".into())
 }
 
-#[tauri::command]
-fn ensure_daemon(state: State<DaemonProc>) -> Result<String, String> {
+// Starts the daemon unless one is already listening. Runs on the startup thread, never on the UI thread.
+fn start_daemon(state: &DaemonProc) -> Result<(), String> {
     if daemon_up() {
-        return Ok("running".into());
+        return Ok(());
     }
     let exe = daemon_path()?;
     let mut cmd = Command::new(&exe);
@@ -87,30 +100,111 @@ fn ensure_daemon(state: State<DaemonProc>) -> Result<String, String> {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(15) {
         if daemon_up() {
-            return Ok("started".into());
+            return Ok(());
         }
         thread::sleep(Duration::from_millis(200));
     }
     Err("daemon did not start within 15 seconds".into())
 }
 
-// Minimal HTTP POST to the daemon on loopback. Returns the full response on 200.
-fn http_post(path: &str, token: &str) -> Result<String, String> {
+// Minimal HTTP request to the daemon on loopback. Returns the response body on 200.
+fn http_request(method: &str, path: &str, token: &str) -> Result<String, String> {
     let mut s = TcpStream::connect_timeout(&addr(), Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(150))).ok();
     let req = format!(
-        "POST {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        path, PORT, token
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        method, path, PORT, token
     );
     s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
     let mut buf = String::new();
     s.read_to_string(&mut buf).map_err(|e| e.to_string())?;
-    if buf.lines().next().unwrap_or("").contains(" 200 ") {
-        Ok(buf)
-    } else {
-        Err(buf.lines().next().unwrap_or("no response from daemon").to_string())
+    let status = buf.lines().next().unwrap_or("no response from daemon").to_string();
+    if !status.contains(" 200 ") {
+        return Err(status);
     }
+    Ok(buf.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).unwrap_or_default())
+}
+
+// The daemon writes its token file when it starts, so it can appear a moment after the port opens.
+fn read_token_wait(limit: Duration) -> Result<String, String> {
+    let start = Instant::now();
+    loop {
+        if let Some(t) = read_token() {
+            return Ok(t);
+        }
+        if start.elapsed() >= limit {
+            return Err("daemon token not found yet; the daemon may still be starting".into());
+        }
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn read_token() -> Option<String> {
+    fs::read_to_string(data_dir().join("token"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+// Launch-time work: start the daemon, read its token, load the machine list. Stores the result in
+// StartupState; the UI picks it up through startup_status.
+fn run_startup(app: AppHandle) {
+    let result = (|| -> Result<(String, String), String> {
+        start_daemon(&app.state::<DaemonProc>())?;
+        let token = read_token_wait(Duration::from_secs(5))?;
+        let vms = http_request("GET", "/vms", &token)?;
+        if !vms.trim_start().starts_with('[') {
+            return Err("daemon returned an unexpected machine list".into());
+        }
+        Ok((token, vms))
+    })();
+
+    let state = app.state::<StartupState>();
+    if let Ok(mut snap) = state.0.lock() {
+        match result {
+            Ok((token, vms)) => {
+                snap.token = Some(token);
+                snap.vms = Some(vms);
+            }
+            Err(e) => snap.error = Some(e),
+        }
+        snap.done = true;
+    }
+}
+
+// Escapes a string as a JSON string literal.
+fn json_string(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+// JSON: {"done": bool, "error": string|null, "token": string|null, "vms": array|null}.
+// Read by the UI while the splash shows. Only locks the snapshot briefly.
+#[tauri::command]
+fn startup_status(state: State<StartupState>) -> String {
+    let Ok(snap) = state.0.lock() else {
+        return r#"{"done":true,"error":"internal error during startup","token":null,"vms":null}"#.into();
+    };
+    format!(
+        "{{\"done\":{},\"error\":{},\"token\":{},\"vms\":{}}}",
+        snap.done,
+        snap.error.as_deref().map(json_string).unwrap_or_else(|| "null".into()),
+        snap.token.as_deref().map(json_string).unwrap_or_else(|| "null".into()),
+        snap.vms.as_deref().map(|v| v.trim().to_string()).unwrap_or_else(|| "null".into()),
+    )
 }
 
 // On app exit: ask the daemon to stop its VMs and end, then force-kill it if it does not exit.
@@ -121,8 +215,8 @@ fn stop_daemon(app: &AppHandle) {
         return;
     };
 
-    if let Ok(token) = fs::read_to_string(data_dir().join("token")) {
-        let _ = http_post("/shutdown", token.trim());
+    if let Some(token) = read_token() {
+        let _ = http_request("POST", "/shutdown", &token);
     }
 
     let start = Instant::now();
@@ -139,10 +233,7 @@ fn stop_daemon(app: &AppHandle) {
 
 #[tauri::command]
 fn api_token() -> Result<String, String> {
-    let f = data_dir().join("token");
-    fs::read_to_string(&f)
-        .map(|s| s.trim().to_string())
-        .map_err(|_| "daemon token not found yet; the daemon may still be starting".into())
+    read_token().ok_or_else(|| "daemon token not found yet; the daemon may still be starting".into())
 }
 
 // Skill target folders. Same paths as scripts/install-skill.mjs.
@@ -199,8 +290,15 @@ fn api_base() -> String {
 fn main() {
     let app = tauri::Builder::default()
         .manage(DaemonProc(Mutex::new(None)))
+        .manage(StartupState(Mutex::new(StartupSnap::default())))
+        .setup(|app| {
+            // Startup runs off the UI thread. The splash polls startup_status until it is done.
+            let handle = app.handle().clone();
+            thread::spawn(move || run_startup(handle));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
-            ensure_daemon,
+            startup_status,
             api_token,
             api_base,
             install_skill
