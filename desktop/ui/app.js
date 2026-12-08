@@ -1,5 +1,5 @@
 // Rocket desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
-// Only the daemon and the three backend commands (ensure_daemon, api_token, install_skill)
+// Only the daemon and the backend commands (startup_status, api_token, api_base, install_skill)
 // are used. There is no other network access.
 (function () {
   'use strict';
@@ -236,9 +236,22 @@
   // Last machine list fetched, as JSON. A poll that returns the same list leaves the view alone.
   var vmsJson = null;
 
+  // Takes a machine list (from the startup load or a poll) and redraws only if it changed.
+  function applyList(list) {
+    var json = JSON.stringify(list);
+    if (json === vmsJson) return;
+    vmsJson = json;
+    vms = list;
+    if (selected && !vms.some(function (v) { return v.name === selected; })) selected = null;
+    if (!selected && vms.length) selected = vms[0].name;
+    render();
+  }
+
   async function refresh() {
     var list;
     try {
+      // The token is normally set at boot. If the daemon was still starting then, it is read here.
+      if (!token) token = await T.invoke('api_token');
       list = await api('GET', '/vms');
     } catch (e) {
       if (!pollFailed) note('Lost contact with the rocket daemon: ' + e.message, true);
@@ -249,13 +262,7 @@
       pollFailed = false;
       note('');
     }
-    var json = JSON.stringify(list);
-    if (json === vmsJson) return;
-    vmsJson = json;
-    vms = list;
-    if (selected && !vms.some(function (v) { return v.name === selected; })) selected = null;
-    if (!selected && vms.length) selected = vms[0].name;
-    render();
+    applyList(list);
   }
 
   async function showShot(name) {
@@ -546,21 +553,41 @@
 
   // ---------- boot ----------
 
+  // The splash shows while the backend starts the daemon and loads the machine list (see startup_status).
+  // It gives up after STARTUP_LIMIT_MS. The main UI then shows its normal error state and keeps polling.
+  var STARTUP_LIMIT_MS = 20000;
+
+  async function waitForStartup() {
+    var began = Date.now();
+    for (;;) {
+      var st;
+      try {
+        st = JSON.parse(await T.invoke('startup_status'));
+      } catch (e) {
+        st = { done: true, error: String(e) };
+      }
+      if (st.done || Date.now() - began >= STARTUP_LIMIT_MS) return st;
+      await new Promise(function (r) { setTimeout(r, 150); });
+    }
+  }
+
   async function boot() {
-    note('Starting the Rocket daemon...');
-    try {
-      await T.invoke('ensure_daemon');
-      base = await T.invoke('api_base');
-    } catch (e) {
-      note(String(e), true);
+    var st = await waitForStartup();
+    if (st.done && st.error) {
+      document.body.classList.remove('booting');
+      note(st.error, true);
       return;
     }
-    for (var i = 0; i < 40 && !token; i++) {
-      try { token = await T.invoke('api_token'); } catch (e) { await new Promise(function (r) { setTimeout(r, 500); }); }
+    if (st.done && st.token && Array.isArray(st.vms)) {
+      // The daemon is up and the list is already loaded in the backend. Draw it before the splash lifts.
+      token = st.token;
+      applyList(st.vms);
+      document.body.classList.remove('booting');
+    } else {
+      // Timed out: show the main UI now. refresh() reads the token and reports any failure as an error note.
+      document.body.classList.remove('booting');
+      await refresh();
     }
-    if (!token) { note('Could not read the daemon token.', true); return; }
-    note('');
-    await refresh();
     setInterval(refresh, 4000);
   }
 
