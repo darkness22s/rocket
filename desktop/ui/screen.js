@@ -1,4 +1,4 @@
-// Live screen viewer for desktop VMs. Streams the VM's X display through the daemon's WebSocket relay
+// Live screen viewer for VMs with a screen (desktop and box profiles).Streams the VM's X display through the daemon's WebSocket relay
 // and drives it with noVNC's client (vendor/novnc, MPL-2.0 / MIT, see vendor/novnc/LICENSE.txt).
 //
 // Cursor lock: clicking the view requests the browser's Pointer Lock. While locked, the real mouse only

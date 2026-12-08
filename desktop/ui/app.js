@@ -173,9 +173,9 @@
     syncCharts(vm);
 
     var busy = has && !!pending[vm.name];
-    setHidden($('liveScreenBtn'), !(has && vm.running && vm.profile === 'desktop'));
     setHidden($('uploadBtn'), !(has && vm.running));
     $('uploadBtn').disabled = has && !!uploading[vm.name];
+    setHidden($('liveScreenBtn'), !(has && vm.running && vm.screen));
     setHidden($('stopBtn'), !(has && vm.running));
     setHidden($('rmBtn'), !has);
     setHidden($('sshBtn'), !has);
@@ -241,7 +241,7 @@
     try {
       list = await api('GET', '/vms');
     } catch (e) {
-      if (!pollFailed) note('Lost contact with the vmctl daemon: ' + e.message, true);
+      if (!pollFailed) note('Lost contact with the rocket daemon: ' + e.message, true);
       pollFailed = true;
       return;
     }
@@ -402,7 +402,7 @@
 
   $('liveScreenBtn').addEventListener('click', async function () {
     var vm = current();
-    if (!vm || !vm.running || vm.profile !== 'desktop') return;
+    if (!vm || !vm.running || !vm.screen) return;
     if (!$('vmScreen').hidden) { stopLiveScreen(); return; }
     if (!window.VmScreen) { note('The live screen module did not load.', true); return; }
     try {
