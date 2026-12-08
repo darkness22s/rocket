@@ -173,7 +173,7 @@ fn run_startup(app: AppHandle) {
             Err(e) => snap.error = Some(e),
         }
         snap.done = true;
-    }
+    };
 }
 
 // Escapes a string as a JSON string literal.

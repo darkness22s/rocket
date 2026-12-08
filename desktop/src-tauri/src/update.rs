@@ -355,7 +355,7 @@ pub fn check(app: &AppHandle) {
     let upd = app.state::<Updater>();
     if let Ok(mut g) = upd.0.lock() {
         g.busy = false;
-    }
+    };
 }
 
 // ---------- restart to update ----------
