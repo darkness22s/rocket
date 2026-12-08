@@ -6,7 +6,7 @@
   "scripts": {
     "build:daemon": "node daemon/build.mjs",
     "tauri": "tauri",
-    "build:msi": "node daemon/build.mjs && tauri build --bundles msi"
+    "build:nsis": "node daemon/build.mjs && tauri build --bundles nsis"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
