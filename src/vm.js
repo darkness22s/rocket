@@ -64,6 +64,7 @@ function view(vm) {
   return {
     ...rest,
     running: isAlive(vm.pid),
+    screen: seed.hasScreen(vm.profile), // the app shows a live screen for this VM
     ssh: `ssh -i ${keyPath} -p ${vm.sshPort} ${vm.user}@127.0.0.1`,
   };
 }
@@ -115,6 +116,34 @@ async function allocPorts(count) {
   return out;
 }
 
+// ---------- box capacity ----------
+// A box is a full QEMU VM, so each running box costs its guest RAM plus a fixed host-side overhead
+// for the QEMU process. The budget is checked before a box starts; it is an estimate, not a measurement.
+const MB = 1024 * 1024;
+const BOX_OVERHEAD_MB = 64;
+
+// Limits come from the environment, with defaults: 10 running boxes, and 80% of host RAM as the budget.
+function boxLimits(env = process.env, totalMemMB = os.totalmem() / MB) {
+  return {
+    maxBoxes: Number(env.VMCTL_BOX_MAX) || 10,
+    budgetMB: Number(env.VMCTL_BOX_BUDGET_MB) || Math.floor(totalMemMB * 0.8),
+  };
+}
+
+// Returns an error message if one more box of memoryMB cannot start next to runningBoxes, else null.
+function boxCapacityError(runningBoxes, memoryMB, limits) {
+  if (runningBoxes.length + 1 > limits.maxBoxes) {
+    return `${runningBoxes.length} boxes are already running; this host allows ${limits.maxBoxes} (VMCTL_BOX_MAX). Stop or remove one first`;
+  }
+  const used = runningBoxes.reduce((sum, b) => sum + b.memoryMB + BOX_OVERHEAD_MB, 0);
+  const need = memoryMB + BOX_OVERHEAD_MB;
+  if (used + need > limits.budgetMB) {
+    const full = limits.maxBoxes * need; // RAM that maxBoxes boxes of this size need, overhead included
+    return `memory budget exceeded: running boxes use ${used} MB, this one needs ${need} MB, budget is ${limits.budgetMB} MB (VMCTL_BOX_BUDGET_MB). ${limits.maxBoxes} boxes of ${memoryMB} MB each need ${full} MB (${(full / 1024).toFixed(1)} GB) of host RAM`;
+  }
+  return null;
+}
+
 // QMP over TCP works the same on every OS (unix sockets do not exist on Windows).
 function qmp(port, command) {
   return new Promise((resolve, reject) => {
@@ -153,7 +182,7 @@ function qmp(port, command) {
 
 // ---------- commands ----------
 
-async function create({ name, profile = 'docker', cpus = 2, memoryMB, diskGB, start = true }, apiPort) {
+async function create({ name, profile = 'docker', cpus, memoryMB, diskGB, start = true }, apiPort) {
   if (!validateName(name)) {
     throw new HttpError(400, 'name must be 2-31 chars: lowercase letters, digits, dashes; start with a letter');
   }
@@ -161,6 +190,7 @@ async function create({ name, profile = 'docker', cpus = 2, memoryMB, diskGB, st
   if (!prof) {
     throw new HttpError(400, `unknown profile "${profile}". Use one of: ${Object.keys(seed.PROFILES).join(', ')}`);
   }
+  cpus = cpus ?? prof.cpus ?? 2;
   memoryMB = memoryMB || prof.memoryMB || 2048;
   diskGB = diskGB || prof.diskGB || 20;
   for (const [label, v, min, max] of [['cpus', cpus, 1, 16], ['memoryMB', memoryMB, 512, 32768], ['diskGB', diskGB, 5, 500]]) {
@@ -186,7 +216,7 @@ async function create({ name, profile = 'docker', cpus = 2, memoryMB, diskGB, st
     // Per-VM VNC password. It only protects the screen stream from other local users on the host.
     const vncPassword = crypto.randomBytes(12).toString('base64url');
     writeVm({
-      name, profile, base: prof.base, user: prof.user, arch: P.HOST_ARCH, cpus, memoryMB, diskGB,
+      name, profile, kind: prof.kind || 'vm', base: prof.base, user: prof.user, arch: P.HOST_ARCH, cpus, memoryMB, diskGB,
       sshPort, qmpPort, vncPort, vncPassword, apiPort, keyPath, disk, sshPublicKey,
       pid: null, createdAt: new Date().toISOString(),
     });
@@ -228,7 +258,27 @@ function qemuArgs(vm, accel) {
   return args;
 }
 
+// Box starts run one at a time, so two concurrent starts cannot both pass the capacity check.
+let boxStartQueue = Promise.resolve();
+function serializeBoxStart(fn) {
+  const run = boxStartQueue.then(fn, fn);
+  boxStartQueue = run.catch(() => {});
+  return run;
+}
+
 async function startVm(name) {
+  if (mustGet(name).kind !== 'box') return launchVm(name);
+  return serializeBoxStart(async () => {
+    const vm = mustGet(name);
+    if (isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is already running`);
+    const running = listVms().filter((v) => v.kind === 'box' && v.running && v.name !== name);
+    const err = boxCapacityError(running, vm.memoryMB, boxLimits());
+    if (err) throw new HttpError(409, `cannot start box "${name}": ${err}`);
+    return launchVm(name);
+  });
+}
+
+async function launchVm(name) {
   const vm = mustGet(name);
   if (isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is already running`);
   const qemu = P.findExe(`qemu-system-${vm.arch}`);
@@ -326,14 +376,16 @@ function execIn(name, command, timeoutSec = 600) {
   });
 }
 
-// Blocks until cloud-init has installed everything and Docker answers.
+// Blocks until cloud-init has installed everything. A docker VM also needs Docker to answer; a box does not run Docker.
 async function waitReady(name, timeoutSec = 600) {
   const end = Date.now() + timeoutSec * 1000;
   while (Date.now() < end) {
     const vm = mustGet(name);
     if (!isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" stopped before becoming ready; see ${logPath(name)}`);
-    const r = await execIn(name, 'test -f /var/lib/vmctl-ready && docker info >/dev/null 2>&1', 30).catch(() => null);
-    if (r && r.exitCode === 0) return { name, ready: true, docker: true };
+    const isBox = vm.kind === 'box';
+    const check = isBox ? 'test -f /var/lib/vmctl-ready' : 'test -f /var/lib/vmctl-ready && docker info >/dev/null 2>&1';
+    const r = await execIn(name, check, 30).catch(() => null);
+    if (r && r.exitCode === 0) return { name, ready: true, docker: !isBox };
     await sleep(5000);
   }
   throw new HttpError(504, `vm "${name}" not ready after ${timeoutSec}s`);
@@ -342,4 +394,5 @@ async function waitReady(name, timeoutSec = 600) {
 module.exports = {
   HttpError, validateName, readVm, listVms, getVm,
   create, startVm, stopVm, removeVm, execIn, waitReady, qmp,
+  boxLimits, boxCapacityError, BOX_OVERHEAD_MB,
 };

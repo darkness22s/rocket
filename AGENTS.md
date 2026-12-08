@@ -24,7 +24,7 @@ rocket rm build1
 
 | Command | Does |
 | --- | --- |
-| `rocket create <name> [--profile docker\|android] [--cpus N] [--memory MB] [--disk GB] [--no-start]` | Creates and starts a VM. Name: 2-31 chars, lowercase letters/digits/dashes, starts with a letter. |
+| `rocket create <name> [--profile docker\|android\|box] [--cpus N] [--memory MB] [--disk GB] [--no-start]` | Creates and starts a VM. Name: 2-31 chars, lowercase letters/digits/dashes, starts with a letter. `box` defaults to 2 CPU, 2 GB, 5 GB, no Docker, and a small GUI with Chromium. |
 | `rocket list` | All VMs and whether each is running. |
 | `rocket info <name>` | One VM, including its ssh command. |
 | `rocket start <name>` / `rocket stop <name>` | Power on / clean ACPI shutdown (kills after 60 s). |
@@ -54,6 +54,20 @@ rocket gui desk1 call type_text '{"pid":123,"window_id":456,"text":"ls -la\n"}'
 - Telemetry is turned off in the image. Turn it on with `rocket exec desk1 -- ~/.local/bin/cua-driver telemetry enable`.
 - Known limit (documented by CUA Driver): background input needs real Xorg plus `/dev/uinput`. The image uses a
   dummy-driver Xorg server, so this works here. Use `delivery_mode:"foreground"` only if background input fails.
+
+## Boxes: small machines with a browser
+
+```
+rocket create b1 --profile box          # 2 CPU, 2 GB RAM, 5 GB disk, no Docker, Chromium
+rocket exec b1 -- uname -a
+rocket stop b1 && rocket rm b1
+```
+
+- `box` is an Alpine guest with sshd, sudo, a small X session (openbox, tint2 taskbar, xterm, desktop icons) and Chromium. The app shows its screen as Live screen. Use `docker` when you need Docker, `desktop` for CUA Driver GUI control.
+- A host runs at most 10 running boxes (`VMCTL_BOX_MAX`). A start is refused if the running boxes plus the new one would exceed the
+  memory budget (`VMCTL_BOX_BUDGET_MB`, default 80% of host RAM). Each box counts its RAM plus 64 MB of overhead.
+- Boot is still a full VM boot plus first-boot apk install. The GUI and Chromium add a few hundred MB to that install, so `wait` takes minutes on the first boot, not seconds.
+- Ten boxes at the 2 GB default need about 20.6 GB of host RAM (10 × (2048 + 64) MB). The budget error message states this.
 
 ## HTTP API (same thing, for programmatic use)
 

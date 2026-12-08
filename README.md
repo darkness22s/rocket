@@ -39,6 +39,24 @@ rocket rm build1
 | `docker` (default) | Alpine Linux, Docker, git, curl, bash |
 | `android` | `docker` plus JDK 17 for headless builds |
 | `desktop` | Ubuntu 24.04 with a real X11 desktop (Xorg, openbox, AT-SPI), Docker, and [CUA Driver](https://cua.ai/docs/cua-driver/quickstart) so agents can operate real GUI apps. Use `rocket gui <name> tools` and `rocket gui <name> call <tool> '<json>'`. |
+| `box` | Alpine with sshd and sudo, a small GUI (Xorg, openbox, tint2 taskbar, xterm) and Chromium. No Docker. Defaults to 2 vCPU, 2 GB RAM, 5 GB disk. Live screen works in the app. Up to 10 can run per host; see [Boxes](#boxes). |
+
+## Boxes
+
+A box is a lightweight machine for browsing, small GUI work and headless jobs: `rocket create b1 --profile box`.
+It is still a full QEMU VM with its own kernel. It runs Alpine with no Docker, a small X session, and Chromium, so it is much smaller than the `desktop` profile.
+
+- The GUI: openbox with a tint2 taskbar (terminal, Chromium launchers), desktop icons for the same two apps, and a screen stream that the app shows as Live screen.
+- Defaults: 2 vCPU, 2 GB RAM, 5 GB disk (copy-on-write overlay on the shared Alpine base).
+- `rocket start` (and `create` without `--no-start`) refuses to start a box when the host is full. Two limits apply:
+  - At most 10 running boxes per host (`VMCTL_BOX_MAX`).
+  - A memory budget. Each running box counts its guest RAM plus 64 MB of QEMU overhead. The budget defaults to 80% of host RAM (`VMCTL_BOX_BUDGET_MB` overrides it).
+- Ready means sshd is up and the GUI services are started. `wait` does not check Docker for boxes.
+
+Trade-off: boxes save RAM and disk compared with the `docker` profile, but they are not containers. Each one has its own kernel, so
+isolation stays strong, but each still costs more memory than a container would. Ten boxes at the 2 GB default need about 20.6 GB
+of host RAM (10 × (2048 + 64) MB), so the host needs to have that much free, or lower `VMCTL_BOX_MAX` / `VMCTL_BOX_BUDGET_MB`.
+The budget is an estimate and is not measured.
 
 Android Studio itself is not included. It is a roughly 1 GB GUI application and needs a desktop environment,
 which a small headless VM cannot provide.

@@ -8,7 +8,8 @@ const USAGE = `rocket - small Linux VMs with Docker, on Windows, Linux and macOS
 
   rocket doctor                         check this machine (QEMU, ssh, acceleration)
   rocket serve [--port 7878]            start the daemon; keep it running
-  rocket create <name> [--profile docker|android] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
+  rocket create <name> [--profile docker|android|box] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
+                                        box: 2 CPU, 2 GB, 5 GB, no Docker, small GUI with Chromium; up to 10 running per host
   rocket list
   rocket info <name>
   rocket start <name>
