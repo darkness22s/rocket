@@ -13,6 +13,7 @@ const gui = require('./gui');
 const wsProxy = require('./wsProxy');
 const stats = require('./stats');
 const record = require('./record');
+const transfer = require('./transfer');
 
 // Webview origins used by the Rocket desktop app (Tauri on Windows uses http://tauri.localhost).
 const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
@@ -101,6 +102,14 @@ function startServer(port) {
       }
 
       if (root !== 'vms') return send(res, 404, { error: 'not found' });
+
+      // File upload: the raw file is the request body, streamed straight into the VM. Not JSON, so it is handled before readBody.
+      // ?to=<remote path> (a folder ends in "/" or is "~"), ?name=<file name, needed for folders>.
+      if (name && action === 'files' && req.method === 'POST') {
+        const to = url.searchParams.get('to') || '~/';
+        return send(res, 200, await transfer.uploadStream(name, req, to, url.searchParams.get('name') || ''));
+      }
+
       const body = req.method === 'POST' ? await readBody(req) : {};
 
       // Session recording (see record.js). Works on desktop machines only: it reads the same VNC stream as the live screen.

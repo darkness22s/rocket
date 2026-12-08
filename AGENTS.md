@@ -30,6 +30,7 @@ rocket rm build1
 | `rocket start <name>` / `rocket stop <name>` | Power on / clean ACPI shutdown (kills after 60 s). |
 | `rocket wait <name> [--timeout 600]` | Waits until Docker is ready. Do this after `create`. |
 | `rocket exec <name> -- <cmd>` | Runs a shell command as user `alpine` (in the `docker` group, passwordless `sudo`). Returns `{exitCode, stdout, stderr}`. |
+| `rocket cp <local-file> <name>:<remote-path>` | Copies a host file into a running VM over ssh. Returns `remotePath`, the path it wrote. A remote path ending in `/` gets the file name added. |
 | `rocket rm <name>` | Stops and deletes the VM and its disk. Irreversible. |
 
 Exit code is non-zero and stdout is empty on errors; the message is in stderr as `{"error": "..."}`.
@@ -85,6 +86,7 @@ Send `Authorization: Bearer <token>`.
 | `POST /vms/{name}/gui/call` | `{"tool": "...", "args": {...}}`: one CUA Driver tool call |
 | `POST /vms/{name}/record/start` | `{"out": "<absolute path>.mp4", "fps": 10}`: record_start (desktop only) |
 | `POST /vms/{name}/record/stop` | No body: record_stop. Returns `{"file", "bytes", "durationSec", ...}` |
+| `POST /vms/{name}/files?to=<remote path>&name=<file name>` | Raw file body (not JSON): copy into the VM. Returns `{"remotePath", "bytes"}` |
 
 ## Limits to know
 
