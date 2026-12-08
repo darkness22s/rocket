@@ -637,5 +637,30 @@
     setInterval(refresh, 4000);
   }
 
+  // ---------- custom title bar ----------
+  // The window has no native title bar, so the caption buttons call the Tauri window API.
+  // Close uses the same close request as the native X, so the exit handler in main.rs still stops the daemon.
+  function wireTitlebar() {
+    var win = window.__TAURI__.window.getCurrentWindow();
+    var bar = $('titlebar');
+    var maxBtn = $('winMax');
+
+    // The glyph and label follow the window state: a maximized window shows restore.
+    function syncMax() {
+      win.isMaximized().then(function (m) {
+        bar.classList.toggle('is-max', m);
+        maxBtn.setAttribute('aria-label', m ? 'Restore' : 'Maximize');
+        maxBtn.title = m ? 'Restore' : 'Maximize';
+      }, function () {});
+    }
+
+    $('winMin').addEventListener('click', function () { win.minimize(); });
+    maxBtn.addEventListener('click', function () { win.toggleMaximize().then(syncMax, syncMax); });
+    $('winClose').addEventListener('click', function () { win.close(); });
+    win.onResized(syncMax).catch(function () {});
+    syncMax();
+  }
+
+  wireTitlebar();
   boot();
 })();

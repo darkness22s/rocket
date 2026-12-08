@@ -12,6 +12,7 @@
       {
         "label": "main",
         "title": "Rocket",
+        "decorations": false,
         "width": 1200,
         "height": 800,
         "minWidth": 900,
