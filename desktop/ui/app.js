@@ -19,6 +19,7 @@
   var res = { cpus: 2, memoryMB: 2048 };
   var liveScreenVm = null;      // VM name the live screen is open for (screen.js)
   var pollFailed = false;       // the last GET /vms failed (daemon unreachable)
+  var uploading = {};           // machine name -> a file upload to it is in flight
 
   // ---------- helpers ----------
 
@@ -172,6 +173,8 @@
     syncCharts(vm);
 
     var busy = has && !!pending[vm.name];
+    setHidden($('uploadBtn'), !(has && vm.running));
+    $('uploadBtn').disabled = has && !!uploading[vm.name];
     setHidden($('liveScreenBtn'), !(has && vm.running && vm.screen));
     setHidden($('stopBtn'), !(has && vm.running));
     setHidden($('rmBtn'), !has);
@@ -336,6 +339,51 @@
   $('shotBtn').addEventListener('click', function () {
     var vm = current();
     if (vm && vm.running && vm.profile === 'desktop') showShot(vm.name);
+  });
+
+  // ---------- file upload ----------
+
+  // The picked file is the raw request body. The daemon streams it into the machine's home folder
+  // and answers with the path it wrote.
+  async function uploadFile(name, file) {
+    var url = base + '/vms/' + encodeURIComponent(name) + '/files?to=' + encodeURIComponent('~/') +
+      '&name=' + encodeURIComponent(file.name);
+    var response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream', authorization: 'Bearer ' + token },
+      body: file,
+    });
+    var data = {};
+    try { data = await response.json(); } catch (e) { /* empty body */ }
+    if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
+    return data;
+  }
+
+  $('uploadBtn').addEventListener('click', function () {
+    var vm = current();
+    if (!vm || !vm.running || uploading[vm.name]) return;
+    $('uploadInput').value = '';
+    $('uploadInput').dataset.vm = vm.name;
+    $('uploadInput').click();
+  });
+
+  $('uploadInput').addEventListener('change', async function () {
+    var input = $('uploadInput');
+    var file = input.files && input.files[0];
+    var name = input.dataset.vm;
+    if (!file || !name || uploading[name]) return;
+    uploading[name] = true;
+    note('Uploading ' + file.name + ' to ' + name + '...');
+    render();
+    try {
+      var r = await uploadFile(name, file);
+      note('Uploaded ' + file.name + ' to ' + r.remotePath + ' on ' + name + '.');
+    } catch (e) {
+      note('Upload failed: ' + (e.message || String(e)), true);
+    } finally {
+      delete uploading[name];
+      render();
+    }
   });
 
   // ---------- live screen (screen.js) ----------

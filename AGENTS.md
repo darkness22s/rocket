@@ -30,6 +30,7 @@ rocket rm build1
 | `rocket start <name>` / `rocket stop <name>` | Power on / clean ACPI shutdown (kills after 60 s). |
 | `rocket wait <name> [--timeout 600]` | Waits until Docker is ready. Do this after `create`. |
 | `rocket exec <name> -- <cmd>` | Runs a shell command as user `alpine` (in the `docker` group, passwordless `sudo`). Returns `{exitCode, stdout, stderr}`. |
+| `rocket cp <local-file> <name>:<remote-path>` | Copies a host file into a running VM over ssh. Returns `remotePath`, the path it wrote. A remote path ending in `/` gets the file name added. |
 | `rocket rm <name>` | Stops and deletes the VM and its disk. Irreversible. |
 
 Exit code is non-zero and stdout is empty on errors; the message is in stderr as `{"error": "..."}`.
@@ -48,6 +49,17 @@ rocket gui desk1 call get_desktop_state '{"screenshot_out_file":"/tmp/s.png"}'
 rocket gui desk1 call get_window_state '{"pid":123,"window_id":456}'
 rocket gui desk1 call type_text '{"pid":123,"window_id":456,"text":"ls -la\n"}'
 ```
+
+Record the session as an MP4 (needs `ffmpeg` on the host; the desktop profile only):
+
+```
+rocket gui desk1 record start --out C:/runs/session.mp4 [--fps 10]   # tool: record_start
+rocket gui desk1 record stop                                         # tool: record_stop; "file" is the finished MP4
+```
+
+Recording reads the same VNC stream as the live screen and never runs anything inside the VM.
+Start and stop a recording around the work you want to keep. A VM that stops or is removed while
+recording is finalized first.
 
 - Get `pid` and `window_id` from `get_desktop_state`. It lists visible windows.
 - Input goes to the target window without taking focus (background delivery through a virtual keyboard).
@@ -86,6 +98,9 @@ Send `Authorization: Bearer <token>`.
 | `DELETE /vms/{name}` | |
 | `GET /vms/{name}/gui/tools` | desktop profile: CUA Driver tool list |
 | `POST /vms/{name}/gui/call` | `{"tool": "...", "args": {...}}`: one CUA Driver tool call |
+| `POST /vms/{name}/record/start` | `{"out": "<absolute path>.mp4", "fps": 10}`: record_start (desktop only) |
+| `POST /vms/{name}/record/stop` | No body: record_stop. Returns `{"file", "bytes", "durationSec", ...}` |
+| `POST /vms/{name}/files?to=<remote path>&name=<file name>` | Raw file body (not JSON): copy into the VM. Returns `{"remotePath", "bytes"}` |
 
 ## Limits to know
 

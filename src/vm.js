@@ -393,6 +393,6 @@ async function waitReady(name, timeoutSec = 600) {
 
 module.exports = {
   HttpError, validateName, readVm, listVms, getVm,
-  create, startVm, stopVm, removeVm, execIn, waitReady, qmp,
+  create, startVm, stopVm, removeVm, execIn, waitReady, qmp, sshArgs,
   boxLimits, boxCapacityError, BOX_OVERHEAD_MB,
 };

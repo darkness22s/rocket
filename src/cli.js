@@ -3,6 +3,7 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const P = require('./platform');
+const transfer = require('./transfer');
 
 const USAGE = `rocket - small Linux VMs with Docker, on Windows, Linux and macOS
 
@@ -18,6 +19,11 @@ const USAGE = `rocket - small Linux VMs with Docker, on Windows, Linux and macOS
   rocket exec <name> -- <shell command> run a command inside the VM (over ssh, user "alpine", sudo ok)
   rocket gui <name> tools               list CUA Driver tools (desktop profile)
   rocket gui <name> call <tool> ['<json>'] run one CUA Driver tool in the VM's desktop
+  rocket gui <name> record start --out <file.mp4> [--fps 10]
+                                        record the desktop to an MP4 on this machine (needs ffmpeg)
+  rocket gui <name> record stop         finish the recording and print the MP4 path
+  rocket cp <local-file> <vm>:<remote-path>
+                                        copy a host file into a running VM over ssh (folder targets end in "/")
   rocket rm <name>                      stop and delete a VM
 
 All commands print JSON. VMCTL_PORT changes the daemon port (default 7878).`;
@@ -105,6 +111,7 @@ function doctor() {
     dataDir: P.dataDir(),
     qemuSystem: qemu,
     qemuImg: P.findExe('qemu-img'),
+    ffmpeg: P.findExe('ffmpeg'), // optional: only `rocket gui <name> record` needs it
     ssh: P.findExe('ssh'),
     sshKeygen: P.findExe('ssh-keygen'),
     accel: qemu ? P.pickAccel(P.HOST_ARCH, qemu) : null,
@@ -168,8 +175,23 @@ async function main(argv) {
     }
     case 'rm':
       return out(await api('DELETE', `/vms/${name}`));
+    case 'cp': {
+      // rocket cp <local-file> <vm>:<remote-path>. The VM name never contains ":", so split at the first one.
+      const dest = pos[1] || '';
+      const at = dest.indexOf(':');
+      if (!pos[0] || at <= 0 || at === dest.length - 1) {
+        throw new Error('usage: rocket cp <local-file> <vm>:<remote-path>');
+      }
+      return out(await transfer.copyToVm(dest.slice(0, at), pos[0], dest.slice(at + 1)));
+    }
     case 'gui': {
       if (pos[1] === 'tools') return out(await api('GET', `/vms/${name}/gui/tools`));
+      if (pos[1] === 'record' && pos[2] === 'start') {
+        if (typeof flags.out !== 'string') throw new Error('usage: rocket gui <name> record start --out <file.mp4> [--fps 10]');
+        // The daemon may run in another folder, so the path is made absolute here.
+        return out(await api('POST', `/vms/${name}/record/start`, { out: path.resolve(flags.out), fps: num(flags.fps) }));
+      }
+      if (pos[1] === 'record' && pos[2] === 'stop') return out(await api('POST', `/vms/${name}/record/stop`));
       if (pos[1] === 'call' && pos[2]) {
         let args = {};
         if (pos[3]) {

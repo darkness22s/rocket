@@ -86,6 +86,9 @@ non-zero.
 | `vmctl exec <name> -- <shell command>` | Run a command in the VM. Returns `{exitCode, stdout, stderr}`. |
 | `vmctl gui <name> tools` | List CUA Driver's MCP tools in the VM (desktop only). |
 | `vmctl gui <name> call <tool> '<json args>'` | Run one CUA Driver tool. Returns its MCP result. |
+| `vmctl gui <name> record start --out <file.mp4> [--fps 10]` | Record the desktop to an MP4 on the host (desktop only; needs `ffmpeg`). Agent tool `record_start`. |
+| `vmctl gui <name> record stop` | Finish the recording. Returns `file` (the finished MP4), `bytes`, `durationSec`. Agent tool `record_stop`. |
+| `vmctl cp <local-file> <name>:<remote-path>` | Copy a host file into a running VM over ssh. Returns `remotePath`, the path written. Does not need the daemon. |
 | `vmctl rm <name>` | Stop and delete the VM, its disk and its keys. Irreversible. |
 
 Name rules: 2 to 31 characters, lowercase letters, digits and dashes, starting with a
@@ -112,8 +115,18 @@ non-zero code is a failure even if vmctl itself succeeded.
 
 ### 4.2 Move a project into the VM
 
-vmctl has no file-upload command. Use `exec`, and pass file contents base64-encoded so
-quoting cannot break:
+Copy a host file into a running VM with `cp`. It goes over the VM's ssh port and key, so the
+VM must be running. The reply has the path it wrote:
+
+```
+vmctl cp Dockerfile build1:/home/alpine/Dockerfile
+# {"vm": "build1", "remotePath": "/home/alpine/Dockerfile", "bytes": 512, ...}
+```
+
+The folder must already exist (`exec ... mkdir -p` first). A remote path that ends in `/` (or an existing folder) gets the local file name added. The
+desktop Rocket UI has an "Upload file" button that copies into the machine's home folder.
+
+If `cp` is not available, pass the file contents base64-encoded with `exec` so quoting cannot break:
 
 ```
 # on the host
@@ -272,6 +285,7 @@ HTTP API, base `http://127.0.0.1:7878`, send `Authorization: Bearer <token>`:
 | `POST /vms/{name}/wait?timeout=600` | Wait for ready |
 | `POST /vms/{name}/exec` | Body `{"command": "...", "timeoutSec": 600}` |
 | `GET /vms/{name}/gui/tools`, `POST /vms/{name}/gui/call` | Body `{"tool": "...", "args": {...}}` |
+| `POST /vms/{name}/record/start`, `POST /vms/{name}/record/stop` | Start body `{"out": "<absolute path>.mp4", "fps": 10}`. Stop has no body. Desktop only. |
 
 Status codes: 400 bad input, 401 bad token, 404 unknown VM, 409 wrong state (already
 running, or not running for exec and wait), 502 CUA Driver returned an error, 504 wait
