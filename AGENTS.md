@@ -49,6 +49,17 @@ rocket gui desk1 call get_window_state '{"pid":123,"window_id":456}'
 rocket gui desk1 call type_text '{"pid":123,"window_id":456,"text":"ls -la\n"}'
 ```
 
+Record the session as an MP4 (needs `ffmpeg` on the host; the desktop profile only):
+
+```
+rocket gui desk1 record start --out C:/runs/session.mp4 [--fps 10]   # tool: record_start
+rocket gui desk1 record stop                                         # tool: record_stop; "file" is the finished MP4
+```
+
+Recording reads the same VNC stream as the live screen and never runs anything inside the VM.
+Start and stop a recording around the work you want to keep. A VM that stops or is removed while
+recording is finalized first.
+
 - Get `pid` and `window_id` from `get_desktop_state`. It lists visible windows.
 - Input goes to the target window without taking focus (background delivery through a virtual keyboard).
 - Telemetry is turned off in the image. Turn it on with `rocket exec desk1 -- ~/.local/bin/cua-driver telemetry enable`.
@@ -72,6 +83,8 @@ Send `Authorization: Bearer <token>`.
 | `DELETE /vms/{name}` | |
 | `GET /vms/{name}/gui/tools` | desktop profile: CUA Driver tool list |
 | `POST /vms/{name}/gui/call` | `{"tool": "...", "args": {...}}`: one CUA Driver tool call |
+| `POST /vms/{name}/record/start` | `{"out": "<absolute path>.mp4", "fps": 10}`: record_start (desktop only) |
+| `POST /vms/{name}/record/stop` | No body: record_stop. Returns `{"file", "bytes", "durationSec", ...}` |
 
 ## Limits to know
 

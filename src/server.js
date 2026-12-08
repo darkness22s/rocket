@@ -12,6 +12,7 @@ const seed = require('./seed');
 const gui = require('./gui');
 const wsProxy = require('./wsProxy');
 const stats = require('./stats');
+const record = require('./record');
 
 // Webview origins used by the Rocket desktop app (Tauri on Windows uses http://tauri.localhost).
 const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
@@ -90,6 +91,7 @@ function startServer(port) {
 
       // Desktop app exit: stop every running VM cleanly, reply, then end the daemon.
       if (root === 'shutdown' && req.method === 'POST') {
+        await record.stopAll();
         const running = vm.listVms().filter((v) => v.running).map((v) => v.name);
         const results = await Promise.allSettled(running.map((n) => vm.stopVm(n)));
         const failed = running.filter((_, i) => results[i].status === 'rejected');
@@ -100,6 +102,13 @@ function startServer(port) {
 
       if (root !== 'vms') return send(res, 404, { error: 'not found' });
       const body = req.method === 'POST' ? await readBody(req) : {};
+
+      // Session recording (see record.js). Works on desktop machines only: it reads the same VNC stream as the live screen.
+      if (name && action === 'record' && req.method === 'POST') {
+        if (sub === 'start') return send(res, 200, await record.start(name, body));
+        if (sub === 'stop') return send(res, 200, await record.stop(name));
+        return send(res, 404, { error: 'record routes: POST /vms/{name}/record/start, POST /vms/{name}/record/stop' });
+      }
 
       if (name && action === 'stats' && req.method === 'GET') {
         return send(res, 200, await stats.sample(name));
@@ -125,10 +134,16 @@ function startServer(port) {
         if (req.method === 'POST') return send(res, 201, await vm.create(body, port));
       } else if (!action) {
         if (req.method === 'GET') return send(res, 200, vm.getVm(name));
-        if (req.method === 'DELETE') return send(res, 200, await vm.removeVm(name));
+        if (req.method === 'DELETE') {
+          await record.stopIfActive(name);
+          return send(res, 200, await vm.removeVm(name));
+        }
       } else if (req.method === 'POST') {
         if (action === 'start') return send(res, 200, await vm.startVm(name));
-        if (action === 'stop') return send(res, 200, await vm.stopVm(name));
+        if (action === 'stop') {
+          await record.stopIfActive(name); // finalize the MP4 before the screen goes away
+          return send(res, 200, await vm.stopVm(name));
+        }
         if (action === 'wait') {
           const timeout = Number(url.searchParams.get('timeout') || 600);
           return send(res, 200, await vm.waitReady(name, timeout));

@@ -86,6 +86,8 @@ non-zero.
 | `vmctl exec <name> -- <shell command>` | Run a command in the VM. Returns `{exitCode, stdout, stderr}`. |
 | `vmctl gui <name> tools` | List CUA Driver's MCP tools in the VM (desktop only). |
 | `vmctl gui <name> call <tool> '<json args>'` | Run one CUA Driver tool. Returns its MCP result. |
+| `vmctl gui <name> record start --out <file.mp4> [--fps 10]` | Record the desktop to an MP4 on the host (desktop only; needs `ffmpeg`). Agent tool `record_start`. |
+| `vmctl gui <name> record stop` | Finish the recording. Returns `file` (the finished MP4), `bytes`, `durationSec`. Agent tool `record_stop`. |
 | `vmctl rm <name>` | Stop and delete the VM, its disk and its keys. Irreversible. |
 
 Name rules: 2 to 31 characters, lowercase letters, digits and dashes, starting with a
@@ -272,6 +274,7 @@ HTTP API, base `http://127.0.0.1:7878`, send `Authorization: Bearer <token>`:
 | `POST /vms/{name}/wait?timeout=600` | Wait for ready |
 | `POST /vms/{name}/exec` | Body `{"command": "...", "timeoutSec": 600}` |
 | `GET /vms/{name}/gui/tools`, `POST /vms/{name}/gui/call` | Body `{"tool": "...", "args": {...}}` |
+| `POST /vms/{name}/record/start`, `POST /vms/{name}/record/stop` | Start body `{"out": "<absolute path>.mp4", "fps": 10}`. Stop has no body. Desktop only. |
 
 Status codes: 400 bad input, 401 bad token, 404 unknown VM, 409 wrong state (already
 running, or not running for exec and wait), 502 CUA Driver returned an error, 504 wait
