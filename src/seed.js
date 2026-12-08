@@ -56,6 +56,22 @@ function hasScreen(profile) {
   return Boolean(PROFILES[profile] && PROFILES[profile].screen);
 }
 
+// Guest migrations. cloud-init runs once per VM, so a change to the seed above never reaches a VM that
+// already exists. Put the same change in a migration instead: an idempotent shell script that runs once
+// per VM with sudo (see applyGuestMigrations in vm.js). `version` only goes up. A new VM is created with
+// every migration already marked as applied, because its cloud-init already contains the change.
+function migrationsFor(profile) {
+  return (PROFILES[profile] && PROFILES[profile].migrations) || [];
+}
+function latestGuestVersion(profile) {
+  return migrationsFor(profile).reduce((max, m) => Math.max(max, m.version), 0);
+}
+function pendingMigrations(profile, guestVersion) {
+  return migrationsFor(profile)
+    .filter((m) => m.version > (guestVersion || 0))
+    .sort((a, b) => a.version - b.version);
+}
+
 const ALPINE_USER = PROFILES.docker.user;
 
 function alpineUserData({ name, profile, sshPublicKey }) {
@@ -727,4 +743,4 @@ function userData(vm) {
   return profile.base === 'ubuntu' ? ubuntuUserData(vm) : alpineUserData(vm);
 }
 
-module.exports = { PROFILES, userData, hasScreen };
+module.exports = { PROFILES, userData, hasScreen, latestGuestVersion, pendingMigrations };

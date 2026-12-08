@@ -1,6 +1,6 @@
 // Rocket desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
-// Only the daemon and the backend commands (startup_status, api_token, api_base, install_skill)
-// are used. There is no other network access.
+// Only the daemon and the backend commands (startup_status, api_token, api_base, install_skill, and the
+// update_* commands and update://state event) are used. There is no other network access.
 (function () {
   'use strict';
 
@@ -98,7 +98,12 @@
     main.appendChild(title);
     main.appendChild(meta);
     row.appendChild(main);
-    return { el: row, title: title, state: state, profile: profileTxt, sig: '' };
+    // Warning dot: a guest migration failed on the last start (see guestUpdateError in the daemon).
+    var warn = document.createElement('span');
+    warn.className = 'vm-warn';
+    warn.hidden = true;
+    row.appendChild(warn);
+    return { el: row, title: title, state: state, profile: profileTxt, warn: warn, sig: '' };
   }
 
   function renderList() {
@@ -126,7 +131,8 @@
       seen[vm.name] = true;
       var state = stateOf(vm);
       var on = vm.name === selected;
-      var sig = [state, vm.profile, on ? 1 : 0, i].join('|');
+      var warned = !!vm.guestUpdateError;
+      var sig = [state, vm.profile, on ? 1 : 0, i, warned ? 1 : 0].join('|');
       if (entry.sig !== sig) {
         entry.sig = sig;
         entry.el.style.setProperty('--i', String(i));
@@ -135,6 +141,8 @@
         setClass(entry.state, 'vm-state st-' + state);
         setText(entry.state, state);
         setText(entry.profile, vm.profile);
+        entry.warn.hidden = !warned;
+        entry.warn.title = warned ? 'Guest update failed: ' + vm.guestUpdateError : '';
       }
       if (box.children[i] !== entry.el) box.insertBefore(entry.el, box.children[i] || null);
     });
@@ -551,6 +559,42 @@
     $('skInstall').disabled = false;
   });
 
+  // ---------- app update icon (next to Skills) ----------
+  // The backend (update.rs) sends update://state. States: idle (hidden), downloading (ring with progress),
+  // ready (click restarts to update), error (red dot; click retries). The label shows on hover (title).
+
+  var RING_LEN = 62.83; // 2 * pi * 10, the ring's radius in the SVG
+
+  function renderUpdate(v) {
+    var tab = $('updateTab');
+    var st = v && v.state;
+    if (!st || st === 'idle') { tab.hidden = true; tab.dataset.state = ''; return; }
+    tab.hidden = false;
+    tab.dataset.state = st;
+    var tip;
+    if (st === 'downloading') {
+      var p = Math.max(0, Math.min(100, v.percent || 0));
+      tab.querySelector('.ut-ring').style.strokeDashoffset = String(RING_LEN * (1 - p / 100));
+      tip = 'Downloading update ' + p + '%';
+    } else if (st === 'ready') {
+      tip = 'Restart to update';
+    } else {
+      tip = 'Update failed. Click to retry';
+    }
+    tab.title = tip;
+    tab.setAttribute('aria-label', tip);
+  }
+
+  $('updateTab').addEventListener('click', async function () {
+    var st = $('updateTab').dataset.state;
+    try {
+      if (st === 'ready') await T.invoke('update_restart');
+      else if (st === 'error') await T.invoke('update_retry');
+    } catch (e) {
+      $('updateTab').title = String(e);
+    }
+  });
+
   // ---------- boot ----------
 
   // The splash shows while the backend starts the daemon and loads the machine list (see startup_status).
@@ -572,6 +616,8 @@
   }
 
   async function boot() {
+    window.__TAURI__.event.listen('update://state', function (e) { renderUpdate(e.payload); });
+    T.invoke('update_state').then(renderUpdate, function () {});
     var st = await waitForStartup();
     if (st.done && st.error) {
       document.body.classList.remove('booting');

@@ -345,6 +345,18 @@
     text-overflow:ellipsis;
     overflow:hidden;
   }
+  .side-tabs{display:flex;align-items:center;gap:4px;margin-left:auto;flex-shrink:0}
+  .update-tab{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;color:var(--ink);flex-shrink:0}
+  .update-tab[hidden]{display:none}
+  .update-tab svg{width:18px;height:18px}
+  .update-tab:hover{background:color-mix(in srgb, var(--ink) 6%, transparent)}
+  .update-tab:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .update-tab .ut-track,.update-tab .ut-ring,.update-tab .ut-arrow,.update-tab .ut-circ,.update-tab .ut-dot{display:none}
+  .update-tab .ut-ring{transition:stroke-dashoffset .4s ease}
+  .update-tab[data-state="downloading"] .ut-track,.update-tab[data-state="downloading"] .ut-ring,.update-tab[data-state="downloading"] .ut-arrow{display:inline}
+  .update-tab[data-state="ready"] .ut-circ{display:inline}
+  .update-tab[data-state="error"] .ut-arrow,.update-tab[data-state="error"] .ut-dot{display:inline}
+  .vm-warn{width:7px;height:7px;border-radius:50%;background:#d93025;flex-shrink:0;align-self:center;margin-left:auto}
   .side-foot{
     border-top:1px solid var(--line);
     padding:10px 14px 12px;
@@ -983,9 +995,20 @@ html.dark .scr-dead p.err { color: #f87171; }
         <span class="halo" aria-hidden="true"></span>
         <span class="face"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6" fill="none"/></svg>New VM</span>
       </button>
-      <button class="skills-tab" id="skillsTab" type="button" aria-expanded="false" aria-controls="skPanel" aria-label="Skills" title="Skills">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h3.2a2.3 2.3 0 1 1 4.6 0H15.5v3.6a2.3 2.3 0 1 1 0 4.6V19H4v-3.5a2.3 2.3 0 1 0 0-4.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-      </button>
+      <div class="side-tabs">
+        <button class="update-tab" id="updateTab" type="button" hidden data-state="" aria-label="Update" title="">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="ut-track" cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <circle class="ut-ring" cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="62.83" stroke-dashoffset="62.83" transform="rotate(-90 12 12)"/>
+            <path class="ut-arrow" d="M12 6.5v9M8.2 11.8 12 15.6l3.8-3.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            <path class="ut-circ" d="M18.6 12a6.6 6.6 0 1 1-2-4.7M18.6 4.8v3.4h-3.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle class="ut-dot" cx="19" cy="5" r="2.6" fill="#d93025"/>
+          </svg>
+        </button>
+        <button class="skills-tab" id="skillsTab" type="button" aria-expanded="false" aria-controls="skPanel" aria-label="Skills" title="Skills">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5h3.2a2.3 2.3 0 1 1 4.6 0H15.5v3.6a2.3 2.3 0 1 1 0 4.6V19H4v-3.5a2.3 2.3 0 1 0 0-4.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
     </div>
   </aside>
 

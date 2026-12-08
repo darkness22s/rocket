@@ -4,8 +4,11 @@
 //   1. make sure the Rocket daemon is running (starts the bundled sidecar if needed),
 //   2. read the daemon's API token so the UI can call the local API,
 //   3. load the machine list at launch, so the UI has it at first render (see startup_status),
-//   4. copy the bundled vmctl skill into an agent's skills folder.
+//   4. copy the bundled vmctl skill into an agent's skills folder,
+//   5. keep the app up to date in the background (see update.rs).
 // Everything else the UI does goes through the daemon's HTTP API.
+
+mod update;
 
 use std::fs;
 use std::io::{Read, Write};
@@ -42,12 +45,12 @@ fn addr() -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], PORT))
 }
 
-fn daemon_up() -> bool {
+pub(crate) fn daemon_up() -> bool {
     TcpStream::connect_timeout(&addr(), Duration::from_millis(300)).is_ok()
 }
 
 // Same rule as the CLI: VMCTL_HOME, else %LOCALAPPDATA%\vmctl.
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     if let Ok(v) = std::env::var("VMCTL_HOME") {
         return PathBuf::from(v);
     }
@@ -108,7 +111,7 @@ fn start_daemon(state: &DaemonProc) -> Result<(), String> {
 }
 
 // Minimal HTTP request to the daemon on loopback. Returns the response body on 200.
-fn http_request(method: &str, path: &str, token: &str) -> Result<String, String> {
+pub(crate) fn http_request(method: &str, path: &str, token: &str) -> Result<String, String> {
     let mut s = TcpStream::connect_timeout(&addr(), Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(150))).ok();
@@ -208,7 +211,7 @@ fn startup_status(state: State<StartupState>) -> String {
 }
 
 // On app exit: ask the daemon to stop its VMs and end, then force-kill it if it does not exit.
-fn stop_daemon(app: &AppHandle) {
+pub(crate) fn stop_daemon(app: &AppHandle) {
     let state = app.state::<DaemonProc>();
     let child = state.0.lock().ok().and_then(|mut slot| slot.take());
     let Some(mut child) = child else {
@@ -291,17 +294,22 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(DaemonProc(Mutex::new(None)))
         .manage(StartupState(Mutex::new(StartupSnap::default())))
+        .manage(update::Updater::new())
         .setup(|app| {
             // Startup runs off the UI thread. The splash polls startup_status until it is done.
             let handle = app.handle().clone();
             thread::spawn(move || run_startup(handle));
+            update::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             startup_status,
             api_token,
             api_base,
-            install_skill
+            install_skill,
+            update::update_state,
+            update::update_retry,
+            update::update_restart
         ])
         .build(tauri::generate_context!())
         .expect("error while building Rocket");

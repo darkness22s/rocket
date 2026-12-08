@@ -219,6 +219,7 @@ async function create({ name, profile = 'docker', cpus, memoryMB, diskGB, start 
       name, profile, kind: prof.kind || 'vm', base: prof.base, user: prof.user, arch: P.HOST_ARCH, cpus, memoryMB, diskGB,
       sshPort, qmpPort, vncPort, vncPassword, apiPort, keyPath, disk, sshPublicKey,
       pid: null, createdAt: new Date().toISOString(),
+      guestVersion: seed.latestGuestVersion(profile), // a new VM already has every guest migration
     });
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -305,6 +306,8 @@ async function launchVm(name) {
       vm.pid = child.pid;
       vm.accel = accel;
       writeVm(vm);
+      // Guest migrations run in the background, after cloud-init. A failure is saved on the VM and retried next start.
+      applyGuestMigrations(name).catch(() => {});
       return getVm(name);
     }
   }
@@ -389,6 +392,30 @@ async function waitReady(name, timeoutSec = 600) {
     await sleep(5000);
   }
   throw new HttpError(504, `vm "${name}" not ready after ${timeoutSec}s`);
+}
+
+// Runs the guest migrations this VM has not had yet (see seed.js). A failing script stops the list: the VM
+// keeps running, guestUpdateError is saved, and the rest is retried on the next start.
+async function applyGuestMigrations(name) {
+  const start = readVm(name);
+  if (!start) return;
+  const pending = seed.pendingMigrations(start.profile, start.guestVersion);
+  if (!pending.length) return;
+  await waitReady(name, 900);
+  for (const m of pending) {
+    const script = Buffer.from(m.script).toString('base64');
+    const r = await execIn(name, `echo ${script} | base64 -d | sudo sh`, 600);
+    const vm = readVm(name);
+    if (!vm) return;
+    if (r.exitCode !== 0) {
+      vm.guestUpdateError = `migration ${m.version} failed (exit ${r.exitCode}): ${(r.stderr || r.stdout).trim().slice(-500)}`;
+      writeVm(vm);
+      return;
+    }
+    vm.guestVersion = m.version;
+    delete vm.guestUpdateError;
+    writeVm(vm);
+  }
 }
 
 module.exports = {
