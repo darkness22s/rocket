@@ -24,7 +24,7 @@ const PROFILES = {
   desktop: {
     base: 'ubuntu',
     user: 'ubuntu',
-    description: 'Ubuntu 24.04 desktop (Xorg + openbox, tint2 taskbar, Google Chrome, AT-SPI) with Docker and CUA Driver',
+    description: 'Ubuntu 24.04 desktop (Xorg + openbox, tint2 taskbar, pcmanfm Files, Google Chrome, AT-SPI) with Docker and CUA Driver',
     memoryMB: 4096,
     diskGB: 25,
   },
@@ -216,6 +216,7 @@ launcher_icon_size = 24
 launcher_item_app = /usr/local/share/applications/vmctl-apps.desktop
 launcher_item_app = /usr/local/share/applications/vmctl-browser.desktop
 launcher_item_app = /usr/local/share/applications/vmctl-terminal.desktop
+launcher_item_app = /usr/local/share/applications/vmctl-files.desktop
 
 # Taskbar: running windows
 taskbar_mode = single_desktop
@@ -307,6 +308,17 @@ Terminal=false
 Categories=System;TerminalEmulator;
 `;
 
+// File manager (pcmanfm, from the apt list above). Shown on the taskbar and as a desktop icon.
+const DESKTOP_FILES = `[Desktop Entry]
+Type=Application
+Name=Files
+Comment=Browse files in the home folder
+Exec=pcmanfm %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+`;
+
 // Taskbar launcher that opens the openbox root menu (the application menu).
 const DESKTOP_APPS = `[Desktop Entry]
 Type=Application
@@ -357,7 +369,7 @@ install -d -o ubuntu -g ubuntu "$H/.config" "$H/.config/tint2" "$H/.config/openb
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/tint2rc "$H/.config/tint2/tint2rc"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/openbox-menu.xml "$H/.config/openbox/menu.xml"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/pcmanfm-desktop-items-0.conf "$H/.config/pcmanfm/default/desktop-items-0.conf"
-for app in vmctl-browser vmctl-terminal; do
+for app in vmctl-browser vmctl-terminal vmctl-files; do
   install -o ubuntu -g ubuntu -m 0755 "/usr/local/share/applications/$app.desktop" "$H/Desktop/$app.desktop"
 done
 `;
@@ -427,6 +439,10 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     '    permissions: "0644"',
     '    content: |',
     block(DESKTOP_TERMINAL, '      '),
+    '  - path: /usr/local/share/applications/vmctl-files.desktop',
+    '    permissions: "0644"',
+    '    content: |',
+    block(DESKTOP_FILES, '      '),
     '  - path: /usr/local/share/applications/vmctl-apps.desktop',
     '    permissions: "0644"',
     '    content: |',
