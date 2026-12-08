@@ -12,7 +12,6 @@
   var token = '';
   var vms = [];
   var selected = null;
-  var output = {};              // per-VM text shown in the terminal area
   var pending = {};             // machine name -> 'create' | 'start' | 'stop' | 'remove' while that action runs
   var lastErr = {};             // machine name -> text of its last failed action; cleared by the next success
   var shotBusy = {};            // machine name -> a desktop screenshot request is in flight
@@ -39,11 +38,6 @@
     var n = $('notice');
     setText(n, msg || '');
     n.classList.toggle('err', !!isErr);
-  }
-
-  function textOf(result) {
-    return (result.content || []).filter(function (c) { return c.type === 'text'; })
-      .map(function (c) { return c.text; }).join('\n');
   }
 
   function current() {
@@ -182,7 +176,6 @@
     setHidden($('stopBtn'), !(has && vm.running));
     setHidden($('rmBtn'), !has);
     setHidden($('sshBtn'), !has);
-    setHidden($('cmdForm'), !(has && vm.running));
     $('stopBtn').disabled = busy;
     $('rmBtn').disabled = busy;
     $('startBtn').disabled = busy;
@@ -229,9 +222,6 @@
     }
     showScreen('scrLive');
     setHidden($('shot'), vm.profile !== 'desktop');
-    setText($('out'), output[vm.name] || (vm.profile === 'desktop'
-      ? 'Type a line below to type it into the desktop. Use Refresh to take a screenshot.'
-      : 'Run a command below. Output appears here.'));
     if (vm.profile === 'desktop' && !$('shot').getAttribute('src')) showShot(vm.name);
   }
 
@@ -280,11 +270,6 @@
     } finally {
       shotBusy[name] = false;
     }
-  }
-
-  function appendOut(name, text) {
-    output[name] = ((output[name] || '') + text + '\n').slice(-20000);
-    if (selected === name) setText($('out'), output[name]);
   }
 
   // ---------- actions ----------
@@ -338,7 +323,6 @@
     if (!window.confirm('Remove ' + vm.name + '? Its disk and keys are deleted and cannot be recovered.')) return;
     runAction(vm.name, 'remove', 'Removing ' + vm.name + '...', vm.name + ' removed.', 'Remove failed', async function () {
       await api('DELETE', '/vms/' + vm.name);
-      delete output[vm.name];
       selected = null;
       showDetail(false);
     });
@@ -347,39 +331,6 @@
   $('backBtn').addEventListener('click', function () {
     showDetail(false);
     render();
-  });
-
-  $('cmdForm').addEventListener('submit', async function (e) {
-    e.preventDefault();
-    var vm = current();
-    var text = $('cmdIn').value.trim();
-    if (!vm || !text || !vm.running) return;
-    $('cmdIn').value = '';
-
-    if (vm.profile === 'desktop') {
-      try {
-        var st = await api('POST', '/vms/' + vm.name + '/gui/call', { tool: 'get_desktop_state', args: {} });
-        var m = textOf(st).match(/pid=(\d+) window_id=(\d+)/);
-        if (!m) throw new Error('no window found on the desktop');
-        await api('POST', '/vms/' + vm.name + '/gui/call', {
-          tool: 'type_text',
-          args: { pid: Number(m[1]), window_id: Number(m[2]), text: text + '\n' },
-        });
-        appendOut(vm.name, '> typed into desktop: ' + text);
-        await showShot(vm.name);
-      } catch (err) {
-        note(err.message, true);
-      }
-      return;
-    }
-
-    appendOut(vm.name, '$ ' + text);
-    try {
-      var r = await api('POST', '/vms/' + vm.name + '/exec', { command: text });
-      appendOut(vm.name, (r.stdout || '') + (r.stderr || '') + '[exit ' + r.exitCode + ']');
-    } catch (err) {
-      appendOut(vm.name, 'error: ' + err.message);
-    }
   });
 
   $('shotBtn').addEventListener('click', function () {
