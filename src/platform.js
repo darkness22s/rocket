@@ -9,7 +9,7 @@ const { spawnSync } = require('child_process');
 const OS = process.platform; // 'win32' | 'linux' | 'darwin'
 const HOST_ARCH = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
 
-// Where vmctl keeps images, VM disks, keys and the API token.
+// Where Rocket keeps images, VM disks, keys and the API token. The folder keeps the name "vmctl" so existing VMs still work.
 function dataDir() {
   if (process.env.VMCTL_HOME) return process.env.VMCTL_HOME;
   if (OS === 'win32') {
@@ -59,7 +59,7 @@ function pickAccel(guestArch, qemu) {
   else if (OS === 'darwin') want = 'hvf';
   else if (fs.existsSync('/dev/kvm') && canUse('/dev/kvm')) want = 'kvm';
   if (want === 'tcg' || !qemu) return 'tcg';
-  // Bounded and with stdin closed: a probe must never hang `vmctl doctor`.
+  // Bounded and with stdin closed: a probe must never hang `rocket doctor`.
   const help = spawnSync(qemu, ['-accel', 'help'], {
     encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   }).stdout || '';

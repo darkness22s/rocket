@@ -1,4 +1,4 @@
-// vmctl desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
+// Rocket desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
 // Only the daemon and the three backend commands (ensure_daemon, api_token, install_skill)
 // are used. There is no other network access.
 (function () {
@@ -12,29 +12,32 @@
   var token = '';
   var vms = [];
   var selected = null;
-  var phase = 'idle';           // 'idle' | 'connecting'
-  var output = {};              // per-VM text shown in the terminal area
+  var pending = {};             // machine name -> 'create' | 'start' | 'stop' | 'remove' while that action runs
+  var lastErr = {};             // machine name -> text of its last failed action; cleared by the next success
+  var shotBusy = {};            // machine name -> a desktop screenshot request is in flight
   var profile = 'docker';       // New VM dialog state
   var res = { cpus: 2, memoryMB: 2048 };
   var liveScreenVm = null;      // VM name the live screen is open for (screen.js)
+  var pollFailed = false;       // the last GET /vms failed (daemon unreachable)
 
   // ---------- helpers ----------
 
-  // Writes text only when it changed. Re-assigning the same text rebuilds the text node, which drops
-  // the user's selection and can move the scroll position of the terminal output.
+  // Every DOM write below goes through these guards. Writing the same value again still replaces
+  // the node or restarts work, which shows up on screen as flicker and drops the user's selection.
   function setText(el, text) {
     if (el.textContent !== text) el.textContent = text;
+  }
+  function setHidden(el, hidden) {
+    if (el.hidden !== hidden) el.hidden = hidden;
+  }
+  function setClass(el, cls) {
+    if (el.className !== cls) el.className = cls;
   }
 
   function note(msg, isErr) {
     var n = $('notice');
     setText(n, msg || '');
     n.classList.toggle('err', !!isErr);
-  }
-
-  function textOf(result) {
-    return (result.content || []).filter(function (c) { return c.type === 'text'; })
-      .map(function (c) { return c.text; }).join('\n');
   }
 
   function current() {
@@ -54,10 +57,22 @@
     return data;
   }
 
+  // ---------- machine state ----------
+
+  // The daemon reports only "running" (its QEMU process is alive). The UI adds the rest:
+  // a pending action means starting, stopping or removing; a stopped machine whose last action failed is failed.
+  var ACTION_STATE = { create: 'starting', start: 'starting', stop: 'stopping', remove: 'removing' };
+
+  function stateOf(vm) {
+    if (pending[vm.name]) return ACTION_STATE[pending[vm.name]];
+    if (vm.running) return 'running';
+    return lastErr[vm.name] ? 'failed' : 'stopped';
+  }
+
   // ---------- rendering ----------
 
-  // Row elements are kept per machine name and updated in place on every poll. Rebuilding them
-  // would replay the row entrance animation (.settled .vm-row in index.html), which flickers.
+  // Row elements are kept per machine name and updated in place. Each row remembers the signature it
+  // was last drawn with, so a poll that changes nothing writes nothing to the DOM.
   var rowEls = {};
 
   function makeRow(name) {
@@ -66,8 +81,8 @@
     row.className = 'vm-row';
     row.addEventListener('click', function () {
       selected = name;
-      renderList();
-      renderMain();
+      showDetail(true);
+      render();
     });
     var main = document.createElement('span');
     main.className = 'vm-main';
@@ -75,10 +90,14 @@
     title.className = 'vm-title';
     var meta = document.createElement('span');
     meta.className = 'vm-meta';
+    var state = document.createElement('span');
+    var profileTxt = document.createElement('span');
+    meta.appendChild(state);
+    meta.appendChild(profileTxt);
     main.appendChild(title);
     main.appendChild(meta);
     row.appendChild(main);
-    return { el: row, title: title, meta: meta };
+    return { el: row, title: title, state: state, profile: profileTxt, sig: '' };
   }
 
   function renderList() {
@@ -89,7 +108,7 @@
       if (!empty) {
         empty = document.createElement('p');
         empty.className = 'side-empty';
-        empty.textContent = 'No machines yet.';
+        empty.textContent = 'No machines yet. Use New VM below.';
         box.appendChild(empty);
       }
       return;
@@ -104,11 +123,18 @@
         rowEls[vm.name] = entry;
       }
       seen[vm.name] = true;
-      entry.el.style.setProperty('--i', String(i));
-      entry.el.className = 'vm-row' + (vm.name === selected ? ' on' : '');
-      if (entry.title.textContent !== vm.name) entry.title.textContent = vm.name;
-      var meta = vm.profile + ' · ' + (vm.running ? 'running' : 'stopped');
-      if (entry.meta.textContent !== meta) entry.meta.textContent = meta;
+      var state = stateOf(vm);
+      var on = vm.name === selected;
+      var sig = [state, vm.profile, on ? 1 : 0, i].join('|');
+      if (entry.sig !== sig) {
+        entry.sig = sig;
+        entry.el.style.setProperty('--i', String(i));
+        setClass(entry.el, 'vm-row' + (on ? ' on' : ''));
+        setText(entry.title, vm.name);
+        setClass(entry.state, 'vm-state st-' + state);
+        setText(entry.state, state);
+        setText(entry.profile, vm.profile);
+      }
       if (box.children[i] !== entry.el) box.insertBefore(entry.el, box.children[i] || null);
     });
     Object.keys(rowEls).forEach(function (name) {
@@ -119,7 +145,15 @@
   }
 
   function showScreen(id) {
-    all('.scr').forEach(function (s) { s.classList.toggle('on', s.id === id); });
+    all('.scr').forEach(function (s) {
+      var on = s.id === id;
+      if (s.classList.contains('on') !== on) s.classList.toggle('on', on);
+    });
+  }
+
+  // Narrow windows show one pane at a time: the machine list, or the selected machine with a Back button.
+  function showDetail(on) {
+    $('shell').classList.toggle('show-detail', !!on);
   }
 
   // Resource charts poll the daemon's stats for the selected machine (charts.js).
@@ -136,47 +170,67 @@
     var has = !!vm;
     syncLiveScreen(vm);
     syncCharts(vm);
-    $('liveScreenBtn').hidden = !(has && vm.running && vm.screen);
-    $('stopBtn').hidden = !(has && vm.running);
-    $('rmBtn').hidden = !has;
-    $('sshBtn').hidden = !has;
-    $('cmdForm').hidden = !(has && vm.running);
+
+    var busy = has && !!pending[vm.name];
+    setHidden($('liveScreenBtn'), !(has && vm.running && vm.screen));
+    setHidden($('stopBtn'), !(has && vm.running));
+    setHidden($('rmBtn'), !has);
+    setHidden($('sshBtn'), !has);
+    $('stopBtn').disabled = busy;
+    $('rmBtn').disabled = busy;
+    $('startBtn').disabled = busy;
 
     if (!has) {
       setText($('mainTitle'), 'No machine selected');
+      setHidden($('mainState'), true);
       setText($('deadTitle'), 'No machine yet');
       setText($('deadText'), 'Create one with New VM.');
-      $('startBtn').hidden = true;
+      setClass($('deadText'), '');
+      setHidden($('startBtn'), true);
       showScreen('scrDead');
       return;
     }
 
+    var st = stateOf(vm);
     setText($('mainTitle'), vm.name);
+    setClass($('mainState'), 'vm-state st-' + st);
+    setText($('mainState'), st);
+    setHidden($('mainState'), false);
     setText($('sshCmd'), vm.ssh);
-    setText($('sshHint'), 'The key for this machine is stored in the vmctl data folder.');
+    setText($('sshHint'), 'The key for this machine is stored in the Rocket data folder.');
     setText($('liveName'), vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB');
     setText($('liveUptime'), 'ssh port ' + vm.sshPort);
 
-    if (phase === 'connecting') {
+    if (st === 'starting') {
+      setText($('conText'), 'Starting ' + vm.name + '. The first start can take several minutes.');
       showScreen('scrCon');
       return;
     }
     if (!vm.running) {
-      setText($('deadTitle'), 'Machine is off');
-      setText($('deadText'), 'Start it to open a live session.');
-      $('startBtn').hidden = false;
+      if (st === 'failed') {
+        setText($('deadTitle'), 'Last action failed');
+        setText($('deadText'), lastErr[vm.name]);
+        setClass($('deadText'), 'err');
+      } else {
+        setText($('deadTitle'), 'Machine is off');
+        setText($('deadText'), 'Start it to open a live session.');
+        setClass($('deadText'), '');
+      }
+      setHidden($('startBtn'), false);
       showScreen('scrDead');
       return;
     }
     showScreen('scrLive');
-    $('shot').hidden = vm.profile !== 'desktop';
-    setText($('out'), output[vm.name] || (vm.profile === 'desktop'
-      ? 'Type a line below to type it into the desktop. Use Refresh to take a screenshot.'
-      : 'Run a command below. Output appears here.'));
+    setHidden($('shot'), vm.profile !== 'desktop');
     if (vm.profile === 'desktop' && !$('shot').getAttribute('src')) showShot(vm.name);
   }
 
-  // Last machine list rendered, as JSON. A poll that returns the same list leaves the view alone.
+  function render() {
+    renderList();
+    renderMain();
+  }
+
+  // Last machine list fetched, as JSON. A poll that returns the same list leaves the view alone.
   var vmsJson = null;
 
   async function refresh() {
@@ -184,8 +238,13 @@
     try {
       list = await api('GET', '/vms');
     } catch (e) {
-      note(e.message, true);
+      if (!pollFailed) note('Lost contact with the rocket daemon: ' + e.message, true);
+      pollFailed = true;
       return;
+    }
+    if (pollFailed) {
+      pollFailed = false;
+      note('');
     }
     var json = JSON.stringify(list);
     if (json === vmsJson) return;
@@ -193,107 +252,85 @@
     vms = list;
     if (selected && !vms.some(function (v) { return v.name === selected; })) selected = null;
     if (!selected && vms.length) selected = vms[0].name;
-    renderList();
-    renderMain();
+    render();
   }
 
   async function showShot(name) {
+    if (shotBusy[name]) return;
+    shotBusy[name] = true;
     try {
       var r = await api('POST', '/vms/' + name + '/gui/call', { tool: 'get_desktop_state', args: {} });
       var img = (r.content || []).filter(function (c) { return c.type === 'image'; })[0];
       if (img) {
         $('shot').src = 'data:' + (img.mimeType || 'image/png') + ';base64,' + img.data;
-        $('shot').hidden = false;
+        setHidden($('shot'), false);
       }
     } catch (e) {
-      note(e.message, true);
+      note('Screenshot failed: ' + e.message, true);
+    } finally {
+      shotBusy[name] = false;
     }
-  }
-
-  function appendOut(name, text) {
-    output[name] = ((output[name] || '') + text + '\n').slice(-20000);
-    if (selected === name) $('out').textContent = output[name];
   }
 
   // ---------- actions ----------
 
-  $('startBtn').addEventListener('click', async function () {
-    var vm = current();
-    if (!vm) return;
-    phase = 'connecting';
-    renderMain();
-    note('Starting ' + vm.name + '...');
+  // Runs one machine action. While it runs the machine shows the matching state and its buttons are off.
+  // The status line gets the start message, then the done message or "<failLabel>: <error>".
+  async function runAction(name, kind, startMsg, doneMsg, failLabel, work) {
+    pending[name] = kind;
+    note(startMsg);
+    render();
     try {
-      await api('POST', '/vms/' + vm.name + '/start');
-      await api('POST', '/vms/' + vm.name + '/wait?timeout=' + (vm.profile === 'desktop' ? 1800 : 900));
-      note(vm.name + ' is ready.');
+      await work();
+      delete lastErr[name];
+      note(doneMsg);
     } catch (e) {
-      note(e.message, true);
+      var msg = failLabel + ': ' + (e.message || String(e));
+      lastErr[name] = msg;
+      note(msg, true);
+    } finally {
+      delete pending[name];
+      await refresh();
+      render();
     }
-    phase = 'idle';
-    await refresh();
+  }
+
+  function startWork(name, prof) {
+    return async function () {
+      await api('POST', '/vms/' + name + '/start');
+      await api('POST', '/vms/' + name + '/wait?timeout=' + (prof === 'desktop' ? 1800 : 900));
+    };
+  }
+
+  $('startBtn').addEventListener('click', function () {
+    var vm = current();
+    if (!vm || pending[vm.name]) return;
+    runAction(vm.name, 'start', 'Starting ' + vm.name + '. The first start can take several minutes.',
+      vm.name + ' is ready.', 'Start failed', startWork(vm.name, vm.profile));
   });
 
-  $('stopBtn').addEventListener('click', async function () {
+  $('stopBtn').addEventListener('click', function () {
     var vm = current();
-    if (!vm) return;
-    note('Stopping ' + vm.name + '...');
-    try {
+    if (!vm || pending[vm.name]) return;
+    runAction(vm.name, 'stop', 'Stopping ' + vm.name + '...', vm.name + ' stopped.', 'Stop failed', async function () {
       await api('POST', '/vms/' + vm.name + '/stop');
-      note(vm.name + ' stopped.');
-    } catch (e) {
-      note(e.message, true);
-    }
-    await refresh();
+    });
   });
 
-  $('rmBtn').addEventListener('click', async function () {
+  $('rmBtn').addEventListener('click', function () {
     var vm = current();
-    if (!vm) return;
+    if (!vm || pending[vm.name]) return;
     if (!window.confirm('Remove ' + vm.name + '? Its disk and keys are deleted and cannot be recovered.')) return;
-    note('Removing ' + vm.name + '...');
-    try {
+    runAction(vm.name, 'remove', 'Removing ' + vm.name + '...', vm.name + ' removed.', 'Remove failed', async function () {
       await api('DELETE', '/vms/' + vm.name);
-      delete output[vm.name];
       selected = null;
-      note(vm.name + ' removed.');
-    } catch (e) {
-      note(e.message, true);
-    }
-    await refresh();
+      showDetail(false);
+    });
   });
 
-  $('cmdForm').addEventListener('submit', async function (e) {
-    e.preventDefault();
-    var vm = current();
-    var text = $('cmdIn').value.trim();
-    if (!vm || !text || !vm.running) return;
-    $('cmdIn').value = '';
-
-    if (vm.profile === 'desktop') {
-      try {
-        var st = await api('POST', '/vms/' + vm.name + '/gui/call', { tool: 'get_desktop_state', args: {} });
-        var m = textOf(st).match(/pid=(\d+) window_id=(\d+)/);
-        if (!m) throw new Error('no window found on the desktop');
-        await api('POST', '/vms/' + vm.name + '/gui/call', {
-          tool: 'type_text',
-          args: { pid: Number(m[1]), window_id: Number(m[2]), text: text + '\n' },
-        });
-        appendOut(vm.name, '> typed into desktop: ' + text);
-        await showShot(vm.name);
-      } catch (err) {
-        note(err.message, true);
-      }
-      return;
-    }
-
-    appendOut(vm.name, '$ ' + text);
-    try {
-      var r = await api('POST', '/vms/' + vm.name + '/exec', { command: text });
-      appendOut(vm.name, (r.stdout || '') + (r.stderr || '') + '[exit ' + r.exitCode + ']');
-    } catch (err) {
-      appendOut(vm.name, 'error: ' + err.message);
-    }
+  $('backBtn').addEventListener('click', function () {
+    showDetail(false);
+    render();
   });
 
   $('shotBtn').addEventListener('click', function () {
@@ -305,7 +342,7 @@
 
   function stopLiveScreen() {
     if (window.VmScreen) window.VmScreen.close();
-    $('vmScreen').hidden = true;
+    setHidden($('vmScreen'), true);
     liveScreenVm = null;
   }
 
@@ -324,7 +361,7 @@
       var info = await api('GET', '/vms/' + encodeURIComponent(vm.name) + '/screen-info');
       var wsUrl = base.replace(/^http/, 'ws') + '/vms/' + encodeURIComponent(vm.name) +
         '/screen?token=' + encodeURIComponent(token);
-      $('vmScreen').hidden = false;
+      setHidden($('vmScreen'), false);
       liveScreenVm = vm.name;
       window.VmScreen.open($('vmScreen'), {
         wsUrl: wsUrl,
@@ -382,22 +419,36 @@
   $('mkDone').addEventListener('click', async function () {
     var name = $('mkName').value.trim();
     if (!name) { mkErr('Give the machine a name.'); return; }
-    var memory = profile === 'desktop' ? Math.max(res.memoryMB, 4096) : res.memoryMB;
+    if (pending[name]) { mkErr(name + ' is already being changed.'); return; }
+    var prof = profile;
+    var memory = prof === 'desktop' ? Math.max(res.memoryMB, 4096) : res.memoryMB;
     $('mkDone').disabled = true;
-    mkErr('Creating ' + name + '. The first machine of each kind downloads its base image, which can take several minutes.');
+    mkErr('');
+    note('Creating ' + name + '. The first machine of each kind downloads its base image, which can take several minutes.');
     try {
-      await api('POST', '/vms', { name: name, profile: profile, cpus: res.cpus, memoryMB: memory });
-      selected = name;
-      $('mkName').value = '';
-      setMk(false);
-      note('Created ' + name + '.');
+      await api('POST', '/vms', { name: name, profile: prof, cpus: res.cpus, memoryMB: memory });
     } catch (e) {
-      mkErr(e.message);
-    } finally {
       $('mkDone').disabled = false;
-      await refresh();
+      mkErr(e.message);
+      note('Create failed: ' + e.message, true);
+      return;
     }
+    // The machine exists and was started by the create call. Close the dialog now, then wait for it to be ready.
+    selected = name;
+    showDetail(true);
+    $('mkName').value = '';
+    setMk(false);
+    $('mkDone').disabled = false;
+    await refresh();
+    await runAction(name, 'start', 'Created ' + name + '. Waiting for it to be ready...',
+      name + ' is ready.', 'Not ready', startWait(name, prof));
   });
+
+  function startWait(name, prof) {
+    return async function () {
+      await api('POST', '/vms/' + name + '/wait?timeout=' + (prof === 'desktop' ? 1800 : 900));
+    };
+  }
 
   // ---------- theme, ssh popover, skills ----------
 
@@ -448,7 +499,7 @@
   // ---------- boot ----------
 
   async function boot() {
-    note('Starting the vmctl daemon...');
+    note('Starting the Rocket daemon...');
     try {
       await T.invoke('ensure_daemon');
       base = await T.invoke('api_base');

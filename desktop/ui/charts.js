@@ -27,6 +27,12 @@ let samples = [];         // { cpu, mem, r, w } per poll, oldest first
 let memTotalMB = null;    // RAM given to the machine
 let hoverIdx = null;      // sample under the pointer (shared time axis), or null
 
+// Writes only when the value differs. Hover moves and idle polls often produce the same text or markup,
+// and rewriting it anyway rebuilds nodes that the eye sees as flicker.
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
 function pct(v) { return Math.round(v) + '%'; }
 
 function fmtBytes(b) {
@@ -59,7 +65,8 @@ function maxOf(key) {
 function drawChart(entry, series, max, fmtTick) {
   const width = Math.round(entry.svg.getBoundingClientRect().width);
   if (!width) return; // hidden or not laid out yet
-  entry.svg.setAttribute('viewBox', '0 0 ' + width + ' ' + H);
+  const viewBox = '0 0 ' + width + ' ' + H;
+  if (entry.svg.getAttribute('viewBox') !== viewBox) entry.svg.setAttribute('viewBox', viewBox);
   const plotW = Math.max(20, width - PAD.left - PAD.right);
   const plotH = H - PAD.top - PAD.bottom;
   const base = PAD.top + plotH;
@@ -122,7 +129,11 @@ function drawChart(entry, series, max, fmtTick) {
   for (const l of labels) {
     out.push('<text class="rc-end" x="' + (PAD.left + plotW + 8) + '" y="' + (l.y + 3).toFixed(1) + '">' + l.text + '</text>');
   }
-  entry.svg.innerHTML = out.join('');
+  const markup = out.join('');
+  if (entry.markup !== markup) {
+    entry.svg.innerHTML = markup;
+    entry.markup = markup;
+  }
 }
 
 function valueAt(key, idx) {
@@ -141,12 +152,12 @@ function drawAll() {
 
   const cpu = valueAt('cpu', idx);
   drawChart(charts.cpu, [{ color: 'var(--rc-1)', vals: col('cpu'), label: cpu == null ? null : pct(cpu) }], 100, pct);
-  charts.cpu.now.textContent = (cpu == null ? '–' : pct(cpu)) + ago;
+  setText(charts.cpu.now, (cpu == null ? '–' : pct(cpu)) + ago);
 
   const memMax = Math.max(memTotalMB || 0, maxOf('mem'), 1);
   const mem = valueAt('mem', idx);
   drawChart(charts.mem, [{ color: 'var(--rc-1)', vals: col('mem'), label: mem == null ? null : fmtMB(mem) }], memMax, fmtMB);
-  charts.mem.now.textContent = (mem == null ? '–' : fmtMB(mem)) + (memTotalMB ? ' of ' + fmtMB(memTotalMB) : '') + ago;
+  setText(charts.mem.now, (mem == null ? '–' : fmtMB(mem)) + (memTotalMB ? ' of ' + fmtMB(memTotalMB) : '') + ago);
 
   const diskMax = niceCeil(Math.max(maxOf('r'), maxOf('w'), 1024)); // at least 1 KB/s so the scale has real ticks
   const r = valueAt('r', idx);
@@ -155,11 +166,11 @@ function drawAll() {
     { color: 'var(--rc-1)', vals: col('r'), label: r == null ? null : 'R ' + fmtRate(r) },
     { color: 'var(--rc-2)', vals: col('w'), label: w == null ? null : 'W ' + fmtRate(w) },
   ], diskMax, fmtRate);
-  charts.disk.now.textContent = 'R ' + fmtRate(r) + '  W ' + fmtRate(w) + ago;
+  setText(charts.disk.now, 'R ' + fmtRate(r) + '  W ' + fmtRate(w) + ago);
 }
 
 function setNote(msg, isErr) {
-  note.textContent = msg;
+  setText(note, msg);
   note.classList.toggle('err', !!isErr);
 }
 

@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm test
-      - run: node bin/vmctl.js help
+      - run: node bin/rocket.js help
 
   doctor:
     name: doctor (${{ matrix.os }})
@@ -45,10 +45,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: choco install qemu -y --no-progress
-      - name: vmctl doctor
+      - name: rocket doctor
         shell: bash
         run: |
-          node bin/vmctl.js doctor | tee doctor.json
+          node bin/rocket.js doctor | tee doctor.json
           grep -q '"ok": true' doctor.json
 
   vm-docker:

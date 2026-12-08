@@ -13,7 +13,7 @@ const gui = require('./gui');
 const wsProxy = require('./wsProxy');
 const stats = require('./stats');
 
-// Webview origins used by the vmctl desktop app (Tauri on Windows uses http://tauri.localhost).
+// Webview origins used by the Rocket desktop app (Tauri on Windows uses http://tauri.localhost).
 const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
 
 function ensureToken() {
@@ -109,7 +109,7 @@ function startServer(port) {
         const v = vm.readVm(name);
         if (!v) return send(res, 404, { error: 'unknown vm' });
         if (!seed.hasScreen(v.profile) || !v.vncPort) {
-          return send(res, 409, { error: 'the live screen needs a desktop or box machine (vmctl create <name> --profile desktop, or --profile box)' });
+          return send(res, 409, { error: 'the live screen needs a desktop or box machine (rocket create <name> --profile desktop, or --profile box)' });
         }
         return send(res, 200, { vncPort: v.vncPort, vncPassword: v.vncPassword });
       }
@@ -173,7 +173,7 @@ function startServer(port) {
     console.log(JSON.stringify({ listening: `http://127.0.0.1:${port}`, dataDir: P.dataDir(), tokenFile: path.join(P.dataDir(), 'token') }));
   });
   server.on('error', (e) => {
-    console.error(JSON.stringify({ error: e.code === 'EADDRINUSE' ? `port ${port} is already in use (is vmctl serve already running?)` : e.message }));
+    console.error(JSON.stringify({ error: e.code === 'EADDRINUSE' ? `port ${port} is already in use (is rocket serve already running?)` : e.message }));
     process.exit(1);
   });
   return server;
