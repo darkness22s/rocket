@@ -99,6 +99,25 @@ rocket android apk1 stop
 - The guest's adb server is reachable from the host at `127.0.0.1:<adbPort>` (`adbPort` in `rocket info`).
 - HTTP: `GET /vms/{name}/android`, `POST /vms/{name}/android/start` (`{"acceptLicense": true}`), `POST /vms/{name}/android/stop`.
 
+## Cloud boxes (Hetzner, preview)
+
+```
+rocket cloud login hetzner --token <t>        # or: echo $TOKEN | rocket cloud login hetzner (keeps it out of shell history)
+rocket create c1 --provider hetzner --region fsn1 --size cx22   # docker profile, Debian 12, billed by the hour
+rocket wait c1 --timeout 900
+rocket exec c1 -- docker run --rm hello-world
+rocket stop c1                                # hibernates: poweroff, snapshot, delete server (billing stops, disk kept)
+rocket start c1                               # recreates the server from the snapshot (about 1 minute)
+rocket rm c1                                  # deletes the server and the snapshot
+```
+
+- Limits (defaults; override in `<data dir>/config.json` under `"cloud"`): `maxRunning` 3, `monthlyBudgetEUR` 20,
+  `idleMinutes` 30, `maxHours` 8. `create` and `start` refuse when a limit would be exceeded. A reaper runs on `rocket serve`
+  start and every 5 minutes: it hibernates boxes past their deadline or idle, and reports `rocket-labelled` servers with no record.
+- The token is read from `HCLOUD_TOKEN`, then `<data dir>/credentials.json`. It never appears in `vm.json` or output.
+  **The file is not DPAPI-encrypted yet**, so on Windows prefer `HCLOUD_TOKEN`.
+- Only the `docker` profile runs on Hetzner for now. Live screen, GUI and recording are not available for cloud boxes (409).
+
 ## HTTP API (same thing, for programmatic use)
 
 Base URL `http://127.0.0.1:7878`. Token: the contents of the file `token` in the data directory

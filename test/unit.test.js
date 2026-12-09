@@ -165,3 +165,88 @@ test('android-emu create is refused without nested KVM (400, before any download
   if (P.nestedKvm()) return; // only meaningful on hosts without nested KVM
   await assert.rejects(create({ name: 'droid1', profile: 'android-emu' }), (e) => e instanceof HttpError && e.status === 400 && /nested KVM/.test(e.message));
 });
+
+// ---- cloud boxes (Hetzner). No network: fetch is stubbed where a call is made. ----
+
+const fsMod = require('fs');
+const osMod = require('os');
+const pathMod = require('path');
+
+function withEnv(vars, fn) {
+  const saved = {};
+  for (const k of Object.keys(vars)) { saved[k] = process.env[k]; if (vars[k] === undefined) delete process.env[k]; else process.env[k] = vars[k]; }
+  const restore = () => { for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } };
+  return Promise.resolve().then(fn).finally(restore);
+}
+
+test('cloud limits: refuse above maxRunning, and when the projected month would exceed the budget', () => {
+  const { limitError, DEFAULTS } = require('../src/cloud');
+  const cfg = { ...DEFAULTS, maxRunning: 3, monthlyBudgetEUR: 20, maxHours: 8 };
+  assert.match(limitError({ running: 3, billedEUR: 0, runningProjectedEUR: 0, costPerHour: 0.0059, cfg }), /maxRunning/);
+  assert.equal(limitError({ running: 0, billedEUR: 0, runningProjectedEUR: 0, costPerHour: 0.0059, cfg }), null);
+  assert.match(limitError({ running: 0, billedEUR: 19.99, runningProjectedEUR: 0, costPerHour: 0.5, cfg }), /monthlyBudgetEUR/);
+});
+
+test('cloud config: defaults when config.json is missing, and a bad value is rejected', async () => {
+  const { cloudConfig, DEFAULTS } = require('../src/cloud');
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'rocket-cfg-'));
+  await withEnv({ VMCTL_HOME: dir }, () => {
+    assert.deepEqual(cloudConfig(), DEFAULTS);
+    fsMod.writeFileSync(pathMod.join(dir, 'config.json'), JSON.stringify({ cloud: { maxRunning: 0 } }));
+    assert.throws(() => cloudConfig(), /positive number/);
+  });
+  fsMod.rmSync(dir, { recursive: true, force: true });
+});
+
+test('cloud user-data: pins the Rocket host key, installs Docker on Debian, and marks ready', () => {
+  const { hetznerUserData } = require('../src/seed');
+  const ud = hetznerUserData({
+    name: 'c1',
+    sshPublicKey: 'ssh-ed25519 AAAA user',
+    hostKey: { private: '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n', public: 'ssh-ed25519 BBBB rocket-host' },
+  });
+  assert.ok(ud.startsWith('#cloud-config'));
+  assert.ok(ud.includes('ed25519_private: |'));
+  assert.ok(ud.includes('    abc'));
+  assert.ok(ud.includes('ed25519_public: ssh-ed25519 BBBB rocket-host'));
+  assert.ok(ud.includes('docker.io'));
+  assert.ok(ud.includes('/var/lib/vmctl-ready'));
+});
+
+test('cloud: credentials prefer HCLOUD_TOKEN over the file', async () => {
+  const creds = require('../src/credentials');
+  const dir = fsMod.mkdtempSync(pathMod.join(osMod.tmpdir(), 'rocket-cred-'));
+  await withEnv({ VMCTL_HOME: dir, HCLOUD_TOKEN: undefined }, () => {
+    assert.equal(creds.hetznerToken(), null);
+    creds.saveHetznerToken('file-token-0123456789');
+    assert.equal(creds.hetznerToken(), 'file-token-0123456789');
+  });
+  await withEnv({ VMCTL_HOME: dir, HCLOUD_TOKEN: 'env-token-0123456789' }, () => {
+    assert.equal(creds.hetznerToken(), 'env-token-0123456789');
+  });
+  fsMod.rmSync(dir, { recursive: true, force: true });
+});
+
+test('hetzner: price lookup reads the hourly gross price for the location, with the token in the header only', async () => {
+  const hetzner = require('../src/providers/hetzner');
+  const prevFetch = global.fetch;
+  let seen = null;
+  global.fetch = async (url, opts) => {
+    seen = { url, auth: opts.headers.authorization };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ server_types: [{ name: 'cx22', prices: [{ location: 'fsn1', price_hourly: { gross: '0.0059' } }] }] }) };
+  };
+  try {
+    await withEnv({ HCLOUD_TOKEN: 'test-token-0123456789' }, async () => {
+      assert.equal(await hetzner.priceFor('cx22', 'fsn1'), 0.0059);
+    });
+    assert.match(seen.url, /\/server_types\?name=cx22$/);
+    assert.equal(seen.auth, 'Bearer test-token-0123456789');
+  } finally {
+    global.fetch = prevFetch;
+  }
+});
+
+test('cloud: only the docker profile is accepted on Hetzner for now (refused before any network call)', async () => {
+  const cloud = require('../src/cloud');
+  await assert.rejects(cloud.create({ name: 'c1', profile: 'box' }), (e) => e.status === 400);
+});
