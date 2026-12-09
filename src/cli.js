@@ -9,8 +9,13 @@ const USAGE = `rocket - small Linux VMs with Docker, on Windows, Linux and macOS
 
   rocket doctor                         check this machine (QEMU, ssh, acceleration)
   rocket serve [--port 7878]            start the daemon; keep it running
-  rocket create <name> [--profile docker|android|box] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
+  rocket create <name> [--profile docker|android|box|android-emu] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
                                         box: 2 CPU, 2 GB, 5 GB, no Docker, small GUI with Chromium; up to 10 running per host
+                                        android-emu: Android emulator, needs nested KVM (Linux x86_64 only)
+  rocket android <name> start [--accept-android-sdk-license]
+                                        install the SDK on first use and start the emulator (accept the Android SDK licence once)
+  rocket android <name> stop
+  rocket android <name> status          stopped | booting | running
   rocket list
   rocket info <name>
   rocket start <name>
@@ -116,6 +121,8 @@ function doctor() {
     sshKeygen: P.findExe('ssh-keygen'),
     accel: qemu ? P.pickAccel(P.HOST_ARCH, qemu) : null,
     uefiFirmware: P.HOST_ARCH === 'aarch64' ? P.uefiFirmware() : 'not needed',
+    // Optional: only the android-emu profile needs it. Not part of "ok".
+    nestedKvm: P.nestedKvm(),
   };
   const missing = ['qemuSystem', 'qemuImg', 'ssh', 'sshKeygen'].filter((k) => !checks[k]);
   if (P.HOST_ARCH === 'aarch64' && !checks.uefiFirmware) missing.push('uefiFirmware');
@@ -172,6 +179,15 @@ async function main(argv) {
     case 'exec': {
       if (!command) throw new Error('usage: rocket exec <name> -- <command>');
       return out(await api('POST', `/vms/${name}/exec`, { command }));
+    }
+    case 'android': {
+      const sub = pos[1];
+      if (sub === 'start') {
+        return out(await api('POST', `/vms/${name}/android/start`, { acceptLicense: Boolean(flags['accept-android-sdk-license']) }));
+      }
+      if (sub === 'stop') return out(await api('POST', `/vms/${name}/android/stop`));
+      if (sub === 'status') return out(await api('GET', `/vms/${name}/android`));
+      throw new Error('usage: rocket android <name> start|stop|status [--accept-android-sdk-license]');
     }
     case 'rm':
       return out(await api('DELETE', `/vms/${name}`));

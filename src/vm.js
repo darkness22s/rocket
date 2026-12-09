@@ -107,7 +107,7 @@ function portFree(port) {
 }
 
 async function allocPorts(count) {
-  const used = new Set(listVms().flatMap((v) => [v.sshPort, v.qmpPort, v.vncPort].filter(Boolean)));
+  const used = new Set(listVms().flatMap((v) => [v.sshPort, v.qmpPort, v.vncPort, v.adbPort].filter(Boolean)));
   const out = [];
   for (let p = 2200; out.length < count; p++) {
     if (p > 65000) throw new HttpError(500, 'no free local ports');
@@ -190,6 +190,9 @@ async function create({ name, profile = 'docker', cpus, memoryMB, diskGB, start 
   if (!prof) {
     throw new HttpError(400, `unknown profile "${profile}". Use one of: ${Object.keys(seed.PROFILES).join(', ')}`);
   }
+  if (prof.requiresNestedKvm && !P.nestedKvm()) {
+    throw new HttpError(400, `profile "${profile}" needs nested KVM: a Linux x86_64 host with /dev/kvm and kvm_intel or kvm_amd nested=1. Windows, macOS and arm64 hosts are not supported (see rocket doctor)`);
+  }
   cpus = cpus ?? prof.cpus ?? 2;
   memoryMB = memoryMB || prof.memoryMB || 2048;
   diskGB = diskGB || prof.diskGB || 20;
@@ -212,12 +215,13 @@ async function create({ name, profile = 'docker', cpus, memoryMB, diskGB, start 
     const disk = path.join(dir, 'disk.qcow2');
     runOrThrow(P.findExe('qemu-img'), ['create', '-q', '-f', 'qcow2', '-F', 'qcow2', '-b', base, disk, `${diskGB}G`]);
 
-    const [sshPort, qmpPort, vncPort] = await allocPorts(3);
+    // adbPort is the host end of the guest's adb server (port 5037), only for the Android profile.
+    const [sshPort, qmpPort, vncPort, adbPort] = await allocPorts(prof.requiresNestedKvm ? 4 : 3);
     // Per-VM VNC password. It only protects the screen stream from other local users on the host.
     const vncPassword = crypto.randomBytes(12).toString('base64url');
     writeVm({
       name, profile, kind: prof.kind || 'vm', base: prof.base, user: prof.user, arch: P.HOST_ARCH, cpus, memoryMB, diskGB,
-      sshPort, qmpPort, vncPort, vncPassword, apiPort, keyPath, disk, sshPublicKey,
+      sshPort, qmpPort, vncPort, adbPort, vncPassword, apiPort, keyPath, disk, sshPublicKey,
       pid: null, createdAt: new Date().toISOString(),
       guestVersion: seed.latestGuestVersion(profile), // a new VM already has every guest migration
     });
@@ -244,7 +248,7 @@ function qemuArgs(vm, accel) {
     '-m', String(vm.memoryMB),
     '-drive', `file=${vm.disk},format=qcow2,if=virtio`,
     '-netdev',
-    `user,id=net0,hostfwd=tcp:127.0.0.1:${vm.sshPort}-:22${vm.vncPort ? `,hostfwd=tcp:127.0.0.1:${vm.vncPort}-:5900` : ''}`,
+    `user,id=net0,hostfwd=tcp:127.0.0.1:${vm.sshPort}-:22${vm.vncPort ? `,hostfwd=tcp:127.0.0.1:${vm.vncPort}-:5900` : ''}${vm.adbPort ? `,hostfwd=tcp:127.0.0.1:${vm.adbPort}-:5037` : ''}`,
     '-device', 'virtio-net-pci,netdev=net0',
     // cloud-init NoCloud: the guest fetches its seed from the host API via the 10.0.2.2 gateway.
     '-smbios', `type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${vm.apiPort}/seed/${vm.name}/`,
@@ -385,10 +389,10 @@ async function waitReady(name, timeoutSec = 600) {
   while (Date.now() < end) {
     const vm = mustGet(name);
     if (!isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" stopped before becoming ready; see ${logPath(name)}`);
-    const isBox = vm.kind === 'box';
-    const check = isBox ? 'test -f /var/lib/vmctl-ready' : 'test -f /var/lib/vmctl-ready && docker info >/dev/null 2>&1';
+    const noDocker = vm.kind === 'box' || Boolean(seed.PROFILES[vm.profile] && seed.PROFILES[vm.profile].noDocker);
+    const check = noDocker ? 'test -f /var/lib/vmctl-ready' : 'test -f /var/lib/vmctl-ready && docker info >/dev/null 2>&1';
     const r = await execIn(name, check, 30).catch(() => null);
-    if (r && r.exitCode === 0) return { name, ready: true, docker: !isBox };
+    if (r && r.exitCode === 0) return { name, ready: true, docker: !noDocker };
     await sleep(5000);
   }
   throw new HttpError(504, `vm "${name}" not ready after ${timeoutSec}s`);

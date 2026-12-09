@@ -81,6 +81,24 @@ rocket stop b1 && rocket rm b1
 - Boot is still a full VM boot plus first-boot apk install. The GUI and Chromium add a few hundred MB to that install, so `wait` takes minutes on the first boot, not seconds.
 - Ten boxes at the 2 GB default need about 20.6 GB of host RAM (10 × (2048 + 64) MB). The budget error message states this.
 
+## Android emulator (android-emu)
+
+```
+rocket create apk1 --profile android-emu        # 4 vCPU, 8 GB RAM, 30 GB disk, Ubuntu, Live screen
+rocket wait apk1 --timeout 900                  # packages and X display ready (no Docker in this profile)
+rocket android apk1 start --accept-android-sdk-license   # first run: downloads the SDK and image (about 1.5 GB), starts the emulator
+rocket android apk1 status                      # stopped | booting | running (poll until running, about 60-90 s)
+rocket android apk1 stop
+```
+
+- Needs **nested KVM**: a Linux x86_64 host with `/dev/kvm` and `kvm_intel` or `kvm_amd` with `nested=1`. Windows, macOS
+  and arm64 hosts are refused at `create`. `rocket doctor` reports `nestedKvm`.
+- The Android SDK licence is accepted once per data directory (`--accept-android-sdk-license`, or `{"acceptLicense": true}`
+  on the API). Rocket downloads the SDK from `dl.google.com` only after acceptance. Terms: https://developer.android.com/studio/terms
+- The image is `system-images;android-34;google_apis;x86_64` with the AVD `rocket` (pixel_6, 4 GB data partition).
+- The guest's adb server is reachable from the host at `127.0.0.1:<adbPort>` (`adbPort` in `rocket info`).
+- HTTP: `GET /vms/{name}/android`, `POST /vms/{name}/android/start` (`{"acceptLicense": true}`), `POST /vms/{name}/android/stop`.
+
 ## HTTP API (same thing, for programmatic use)
 
 Base URL `http://127.0.0.1:7878`. Token: the contents of the file `token` in the data directory

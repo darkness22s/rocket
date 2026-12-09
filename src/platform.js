@@ -84,4 +84,16 @@ function uefiFirmware() {
   return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
-module.exports = { OS, HOST_ARCH, dataDir, findExe, pickAccel, uefiFirmware };
+// Nested virtualisation: the Android emulator runs inside the guest and needs KVM there. Only a Linux x86_64
+// host with /dev/kvm and kvm_intel/kvm_amd nested=1 passes this through (QEMU does not on WHPX or HVF).
+function nestedKvm() {
+  if (OS !== 'linux' || HOST_ARCH !== 'x86_64') return false;
+  if (!fs.existsSync('/dev/kvm') || !canUse('/dev/kvm')) return false;
+  for (const mod of ['kvm_intel', 'kvm_amd']) {
+    const f = `/sys/module/${mod}/parameters/nested`;
+    if (fs.existsSync(f) && /^(Y|1)/i.test(fs.readFileSync(f, 'utf8').trim())) return true;
+  }
+  return false;
+}
+
+module.exports = { OS, HOST_ARCH, dataDir, findExe, pickAccel, uefiFirmware, nestedKvm };
