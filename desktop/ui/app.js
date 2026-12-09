@@ -1,5 +1,5 @@
 // Rocket desktop UI. Talks to the local daemon's HTTP API and to the Tauri backend.
-// Only the daemon and the backend commands (startup_status, api_token, api_base, install_skill, and the
+// Only the daemon and the backend commands (startup_status, api_token, install_skill, and the
 // update_* commands and update://state event) are used. There is no other network access.
 (function () {
   'use strict';
@@ -12,19 +12,28 @@
   var token = '';
   var vms = [];
   var selected = null;
-  var pending = {};             // machine name -> 'create' | 'start' | 'stop' | 'remove' while that action runs
-  var lastErr = {};             // machine name -> text of its last failed action; cleared by the next success
-  var shotBusy = {};            // machine name -> a desktop screenshot request is in flight
-  var profile = 'docker';       // New VM dialog state
+  var pending = {};      // machine name -> 'create' | 'start' | 'stop' | 'remove' while that action runs
+  var lastErr = {};      // machine name -> text of its last failed action; cleared by the next success
+  var warnSeen = {};     // machine name -> guest update error the user dismissed
+  var startedAt = {};    // machine name -> time the current start began (elapsed time)
+  var uploading = {};    // machine name -> { file, pct } while an upload runs
+  var uploads = {};      // machine name -> the last five uploads [{ name, remotePath }]
+  var recording = {};    // machine name -> { out, startedAt } while the daemon records
+  var lastRec = {};      // machine name -> path of the last finished recording
+  var shotBusy = {};     // machine name -> a desktop screenshot request is in flight
+  var shotFor = null;    // machine the shown screenshot belongs to
+  var liveScreenVm = null; // machine name the live view is open for (screen.js)
+  var dataDir = null;    // daemon data folder, from GET /health (default recording folder)
+  var pollFailed = false; // the last GET /vms failed (daemon unreachable)
+  var downMsg = '';
+  var profile = 'docker';   // New machine dialog state
   var res = { cpus: 2, memoryMB: 2048 };
-  var liveScreenVm = null;      // VM name the live screen is open for (screen.js)
-  var pollFailed = false;       // the last GET /vms failed (daemon unreachable)
-  var uploading = {};           // machine name -> a file upload to it is in flight
+  var stack = [];           // open layers, top last. Esc closes only the top one.
 
   // ---------- helpers ----------
 
-  // Every DOM write below goes through these guards. Writing the same value again still replaces
-  // the node or restarts work, which shows up on screen as flicker and drops the user's selection.
+  // Every DOM write goes through these guards. Writing the same value again still replaces
+  // the node or restarts work, which shows up on screen as flicker.
   function setText(el, text) {
     if (el.textContent !== text) el.textContent = text;
   }
@@ -35,15 +44,34 @@
     if (el.className !== cls) el.className = cls;
   }
 
-  function note(msg, isErr) {
-    var n = $('notice');
-    setText(n, msg || '');
-    n.classList.toggle('err', !!isErr);
+  // Result messages. Errors go to the alert strip of their machine instead (see alertFor).
+  function toast(msg, isErr) {
+    var box = $('toasts');
+    var t = document.createElement('div');
+    t.className = 'toast' + (isErr ? ' err' : '');
+    t.textContent = msg;
+    box.appendChild(t);
+    setTimeout(function () { t.remove(); }, isErr ? 6000 : 3500);
   }
 
   function current() {
     for (var i = 0; i < vms.length; i++) if (vms[i].name === selected) return vms[i];
     return null;
+  }
+
+  function enc(name) { return encodeURIComponent(name); }
+
+  // Joins a folder and parts with the folder's own separator (Windows paths use backslashes).
+  function joinPath(dir, parts) {
+    var sep = /\\/.test(dir) ? '\\' : '/';
+    return dir.replace(/[\\/]+$/, '') + sep + parts.join(sep);
+  }
+
+  function clock(ms) {
+    var s = Math.floor(ms / 1000);
+    var m = Math.floor(s / 60);
+    s = s % 60;
+    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
   }
 
   async function api(method, path, body) {
@@ -58,6 +86,40 @@
     return data;
   }
 
+  // Busy state on a button: a spinner and no clicks while its action runs.
+  function setBtn(btn, label, busy) {
+    var sig = label + '|' + (busy ? 1 : 0);
+    if (btn.dataset.sig === sig) return;
+    btn.dataset.sig = sig;
+    btn.disabled = !!busy;
+    btn.classList.toggle('busy', !!busy);
+    btn.textContent = '';
+    if (busy) {
+      var sp = document.createElement('span');
+      sp.className = 'spin';
+      sp.setAttribute('aria-hidden', 'true');
+      btn.appendChild(sp);
+    }
+    btn.appendChild(document.createTextNode(label));
+  }
+
+  // ---------- layers (modal dialogs and popovers). Esc closes only the top one. ----------
+
+  function openLayer(id, close) {
+    stack = stack.filter(function (l) { return l.id !== id; });
+    stack.push({ id: id, close: close });
+  }
+  function dropLayer(id) {
+    stack = stack.filter(function (l) { return l.id !== id; });
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !stack.length) return;
+    var top = stack.pop();
+    top.close();
+    e.preventDefault();
+  });
+
   // ---------- machine state ----------
 
   // The daemon reports only "running" (its QEMU process is alive). The UI adds the rest:
@@ -70,9 +132,17 @@
     return lastErr[vm.name] ? 'failed' : 'stopped';
   }
 
-  // ---------- rendering ----------
+  function specOf(vm) {
+    var parts = [vm.profile, vm.base];
+    if (vm.cpus) parts.push(vm.cpus + ' vCPU');
+    if (vm.memoryMB) parts.push(vm.memoryMB + ' MB');
+    parts.push(vm.sshPort ? 'ssh port ' + vm.sshPort : 'cloud box');
+    return parts.join(' · ');
+  }
 
-  // Row elements are kept per machine name and updated in place. Each row remembers the signature it
+  // ---------- machine list ----------
+
+  // Rows are kept per machine name and updated in place. Each row remembers the signature it
   // was last drawn with, so a poll that changes nothing writes nothing to the DOM.
   var rowEls = {};
 
@@ -108,13 +178,13 @@
 
   function renderList() {
     var box = $('projs');
-    var empty = box.querySelector('.side-empty');
+    var empty = box.querySelector('.rail-empty');
     if (!vms.length) {
       Object.keys(rowEls).forEach(function (name) { rowEls[name].el.remove(); delete rowEls[name]; });
       if (!empty) {
         empty = document.createElement('p');
-        empty.className = 'side-empty';
-        empty.textContent = 'No machines yet. Use New VM below.';
+        empty.className = 'rail-empty';
+        empty.textContent = 'No machines yet.';
         box.appendChild(empty);
       }
       return;
@@ -135,14 +205,15 @@
       var sig = [state, vm.profile, on ? 1 : 0, i, warned ? 1 : 0].join('|');
       if (entry.sig !== sig) {
         entry.sig = sig;
-        entry.el.style.setProperty('--i', String(i));
         setClass(entry.el, 'vm-row' + (on ? ' on' : ''));
+        if (on) entry.el.setAttribute('aria-current', 'true'); else entry.el.removeAttribute('aria-current');
         setText(entry.title, vm.name);
-        setClass(entry.state, 'vm-state st-' + state);
+        setClass(entry.state, 'badge st-' + state);
         setText(entry.state, state);
         setText(entry.profile, vm.profile);
         entry.warn.hidden = !warned;
         entry.warn.title = warned ? 'Guest update failed: ' + vm.guestUpdateError : '';
+        entry.warn.setAttribute('aria-label', warned ? 'Guest update failed' : '');
       }
       if (box.children[i] !== entry.el) box.insertBefore(entry.el, box.children[i] || null);
     });
@@ -153,87 +224,189 @@
     });
   }
 
-  function showScreen(id) {
-    all('.scr').forEach(function (s) {
-      var on = s.id === id;
-      if (s.classList.contains('on') !== on) s.classList.toggle('on', on);
-    });
-  }
-
   // Narrow windows show one pane at a time: the machine list, or the selected machine with a Back button.
   function showDetail(on) {
     $('shell').classList.toggle('show-detail', !!on);
   }
+
+  // ---------- main view ----------
 
   // Resource charts poll the daemon's stats for the selected machine (charts.js).
   function syncCharts(vm) {
     if (!window.VmCharts) return;
     if (!vm) return window.VmCharts.update(null);
     window.VmCharts.update(vm.name, vm.running, function () {
-      return api('GET', '/vms/' + encodeURIComponent(vm.name) + '/stats');
+      return api('GET', '/vms/' + enc(vm.name) + '/stats');
     });
+  }
+
+  // Closes the live view when its machine is stopped, removed, or no longer selected.
+  function syncLiveScreen(vm) {
+    if ($('vmScreen').hidden) return;
+    if (!vm || !vm.running || vm.name !== liveScreenVm) stopLiveScreen();
+  }
+
+  function stopLiveScreen() {
+    if (window.VmScreen) window.VmScreen.close();
+    setHidden($('vmScreen'), true);
+    liveScreenVm = null;
+  }
+
+  function showShot(name) {
+    if (shotBusy[name]) return;
+    shotBusy[name] = true;
+    return api('POST', '/vms/' + enc(name) + '/gui/call', { tool: 'get_desktop_state', args: {} })
+      .then(function (r) {
+        var img = (r.content || []).filter(function (c) { return c.type === 'image'; })[0];
+        if (img && shotFor === name) {
+          $('shot').src = 'data:' + (img.mimeType || 'image/png') + ';base64,' + img.data;
+        }
+      })
+      .catch(function (e) {
+        lastErr[name] = 'Screenshot failed: ' + e.message;
+        render();
+      })
+      .finally(function () { shotBusy[name] = false; });
+  }
+
+  // The screen panel shows one of: starting, failed, off, live (desktop and box), or headless (ssh).
+  function renderScreen(vm, st) {
+    var target;
+    if (st === 'starting' || st === 'stopping' || st === 'removing') target = 'scrStart';
+    else if (st === 'failed') target = 'scrFail';
+    else if (!vm.running) target = 'scrOff';
+    else if (vm.screen) target = 'scrLive';
+    else target = 'scrHeadless';
+    all('#scrBox > .scr').forEach(function (s) { setHidden(s, s.id !== target); });
+
+    if (target === 'scrStart') {
+      var verb = st === 'starting' ? 'Starting ' : st === 'stopping' ? 'Stopping ' : 'Removing ';
+      setText($('startTitle'), verb + vm.name);
+      var began = startedAt[vm.name];
+      setText($('startElapsed'), began ? 'Elapsed ' + clock(Date.now() - began) : '');
+      setText($('startHint'), st === 'starting' ? 'The first start can take several minutes.' : '');
+    } else if (target === 'scrFail') {
+      setText($('failText'), lastErr[vm.name] || '');
+    } else if (target === 'scrHeadless') {
+      setText($('sshCmd'), vm.ssh || '');
+      $('sshCopy').disabled = !vm.ssh;
+    } else if (target === 'scrLive') {
+      renderLive(vm);
+    }
+  }
+
+  function renderLive(vm) {
+    var isDesktop = vm.profile === 'desktop';
+    var live = !$('vmScreen').hidden && liveScreenVm === vm.name;
+    setText($('liveName'), vm.name);
+    var lb = $('liveScreenBtn');
+    setText(lb, live ? 'Close live screen' : 'Open live screen');
+    lb.setAttribute('aria-pressed', String(live));
+    setHidden($('shotBtn'), !isDesktop);
+    if (shotFor !== vm.name) {
+      shotFor = vm.name;
+      $('shot').removeAttribute('src');
+    }
+    var hasShot = !!$('shot').getAttribute('src');
+    setHidden($('shot'), live || !isDesktop || !hasShot);
+    setHidden($('liveHint'), live || (isDesktop && hasShot));
+    if (!live && isDesktop && !hasShot && !shotBusy[vm.name]) showShot(vm.name);
+  }
+
+  // The alert strip shows the last error (dismissable) or a guest update warning, for this machine only.
+  function renderAlert(vm) {
+    var box = $('alert');
+    var err = lastErr[vm.name];
+    var warn = !err && vm.guestUpdateError && warnSeen[vm.name] !== vm.guestUpdateError ? vm.guestUpdateError : '';
+    setHidden(box, !err && !warn);
+    box.classList.toggle('warn', !err && !!warn);
+    setText($('alertText'), err || (warn ? 'Guest update failed: ' + warn : ''));
+  }
+
+  function renderSession(vm) {
+    var busyUp = !!uploading[vm.name];
+    var up = uploading[vm.name];
+    $('uploadBtn').disabled = !vm.running || busyUp;
+    $('destInput').disabled = busyUp;
+    setText($('filesEmpty'), vm.running ? '' : 'Start the machine to copy files into it.');
+    setHidden($('upRow'), !busyUp);
+    if (busyUp) {
+      setText($('upName'), 'Uploading ' + up.file);
+      setText($('upPct'), Math.round(up.pct * 100) + '%');
+      $('upBar').style.width = Math.round(up.pct * 100) + '%';
+    }
+
+    var list = uploads[vm.name] || [];
+    setHidden($('uploadsBox'), !list.length);
+    var sig = JSON.stringify(list);
+    if ($('uploadList').dataset.sig !== sig) {
+      $('uploadList').dataset.sig = sig;
+      var ul = $('uploadList');
+      ul.textContent = '';
+      list.forEach(function (u) {
+        var li = document.createElement('li');
+        li.textContent = u.name;
+        var sp = document.createElement('span');
+        sp.textContent = ' → ' + u.remotePath;
+        li.appendChild(sp);
+        ul.appendChild(li);
+      });
+    }
+
+    var desktop = vm.profile === 'desktop';
+    setHidden($('recCard'), !desktop);
+    if (desktop) renderRecording(vm);
+  }
+
+  // The daemon has no endpoint for recording state, so the UI tracks what it started. A recording still
+  // running when its machine stops is finalised by the daemon: the UI moves it to "last recording".
+  function renderRecording(vm) {
+    var rec = recording[vm.name];
+    if (rec && !vm.running) {
+      lastRec[vm.name] = rec.out;
+      delete recording[vm.name];
+      rec = null;
+    }
+    var btn = $('recBtn');
+    setText(btn, rec ? 'Stop recording' : 'Start recording');
+    btn.disabled = !vm.running || !!pending[vm.name];
+    setText($('recTime'), rec ? 'Recording ' + clock(Date.now() - rec.startedAt) : 'Not recording');
+    var path = rec ? rec.out : lastRec[vm.name];
+    setHidden($('recPathBox'), !path);
+    setText($('recPath'), path || '');
+    setText($('recPathLabel'), rec ? 'Output file' : 'Last recording');
+    setText($('recLast'), rec ? 'Saves to the file above when you stop.' : '');
+    setHidden($('recLast'), !rec);
+    $('recCopy').dataset.path = path || '';
   }
 
   function renderMain() {
     var vm = current();
-    var has = !!vm;
+    var down = pollFailed;
+    setText($('daemonDownText'), 'The app cannot reach the Rocket daemon' + (downMsg ? ' (' + downMsg + ')' : '') + '. It keeps retrying.');
+    setHidden($('daemonDown'), !down);
+    setHidden($('emptyState'), down || vms.length > 0);
+    setHidden($('noSelection'), down || !vms.length || !!vm);
+    setHidden($('detail'), down || !vm);
     syncLiveScreen(vm);
-    syncCharts(vm);
-
-    var busy = has && !!pending[vm.name];
-    setHidden($('uploadBtn'), !(has && vm.running));
-    $('uploadBtn').disabled = has && !!uploading[vm.name];
-    setHidden($('liveScreenBtn'), !(has && vm.running && vm.screen));
-    setHidden($('stopBtn'), !(has && vm.running));
-    setHidden($('rmBtn'), !has);
-    setHidden($('sshBtn'), !has);
-    $('stopBtn').disabled = busy;
-    $('rmBtn').disabled = busy;
-    $('startBtn').disabled = busy;
-
-    if (!has) {
-      setText($('mainTitle'), 'No machine selected');
-      setHidden($('mainState'), true);
-      setText($('deadTitle'), 'No machine yet');
-      setText($('deadText'), 'Create one with New VM.');
-      setClass($('deadText'), '');
-      setHidden($('startBtn'), true);
-      showScreen('scrDead');
-      return;
-    }
+    syncCharts(down ? null : vm);
+    if (down || !vm) return;
 
     var st = stateOf(vm);
+    var busy = !!pending[vm.name];
     setText($('mainTitle'), vm.name);
-    setClass($('mainState'), 'vm-state st-' + st);
+    setClass($('mainState'), 'badge st-' + st);
     setText($('mainState'), st);
-    setHidden($('mainState'), false);
-    setText($('sshCmd'), vm.ssh);
-    setText($('sshHint'), 'The key for this machine is stored in the Rocket data folder.');
-    setText($('liveName'), vm.profile + ' · ' + vm.base + ' · ' + vm.cpus + ' vCPU · ' + vm.memoryMB + ' MB');
-    setText($('liveUptime'), 'ssh port ' + vm.sshPort);
+    setText($('specLine'), specOf(vm));
 
-    if (st === 'starting') {
-      setText($('conText'), 'Starting ' + vm.name + '. The first start can take several minutes.');
-      showScreen('scrCon');
-      return;
-    }
-    if (!vm.running) {
-      if (st === 'failed') {
-        setText($('deadTitle'), 'Last action failed');
-        setText($('deadText'), lastErr[vm.name]);
-        setClass($('deadText'), 'err');
-      } else {
-        setText($('deadTitle'), 'Machine is off');
-        setText($('deadText'), 'Start it to open a live session.');
-        setClass($('deadText'), '');
-      }
-      setHidden($('startBtn'), false);
-      showScreen('scrDead');
-      return;
-    }
-    showScreen('scrLive');
-    setHidden($('shot'), vm.profile !== 'desktop');
-    if (vm.profile === 'desktop' && !$('shot').getAttribute('src')) showShot(vm.name);
+    var primaryLabel = busy ? (st === 'stopping' ? 'Stopping…' : 'Starting…') : vm.running ? 'Stop' : 'Start';
+    setBtn($('primaryBtn'), primaryLabel, busy);
+    $('rmBtn').disabled = busy;
+    $('copySshBtn').disabled = !vm.ssh;
+
+    renderAlert(vm);
+    renderScreen(vm, st);
+    renderSession(vm);
   }
 
   function render() {
@@ -262,52 +435,35 @@
       if (!token) token = await T.invoke('api_token');
       list = await api('GET', '/vms');
     } catch (e) {
-      if (!pollFailed) note('Lost contact with the rocket daemon: ' + e.message, true);
+      downMsg = e.message || String(e);
       pollFailed = true;
+      render();
       return;
     }
-    if (pollFailed) {
-      pollFailed = false;
-      note('');
-    }
+    var wasDown = pollFailed;
+    pollFailed = false;
+    downMsg = '';
+    if (wasDown) render();
     applyList(list);
-  }
-
-  async function showShot(name) {
-    if (shotBusy[name]) return;
-    shotBusy[name] = true;
-    try {
-      var r = await api('POST', '/vms/' + name + '/gui/call', { tool: 'get_desktop_state', args: {} });
-      var img = (r.content || []).filter(function (c) { return c.type === 'image'; })[0];
-      if (img) {
-        $('shot').src = 'data:' + (img.mimeType || 'image/png') + ';base64,' + img.data;
-        setHidden($('shot'), false);
-      }
-    } catch (e) {
-      note('Screenshot failed: ' + e.message, true);
-    } finally {
-      shotBusy[name] = false;
-    }
   }
 
   // ---------- actions ----------
 
-  // Runs one machine action. While it runs the machine shows the matching state and its buttons are off.
-  // The status line gets the start message, then the done message or "<failLabel>: <error>".
-  async function runAction(name, kind, startMsg, doneMsg, failLabel, work) {
+  // Runs one machine action. While it runs the machine shows the matching state and its buttons are busy.
+  // A success is a toast. A failure is kept for this machine and shown in its alert strip.
+  async function runAction(name, kind, doneMsg, failLabel, work) {
     pending[name] = kind;
-    note(startMsg);
+    if (kind === 'start' || kind === 'create') startedAt[name] = Date.now();
     render();
     try {
       await work();
       delete lastErr[name];
-      note(doneMsg);
+      toast(doneMsg);
     } catch (e) {
-      var msg = failLabel + ': ' + (e.message || String(e));
-      lastErr[name] = msg;
-      note(msg, true);
+      lastErr[name] = failLabel + ': ' + (e.message || String(e));
     } finally {
       delete pending[name];
+      delete startedAt[name];
       await refresh();
       render();
     }
@@ -315,35 +471,111 @@
 
   function startWork(name, prof) {
     return async function () {
-      await api('POST', '/vms/' + name + '/start');
-      await api('POST', '/vms/' + name + '/wait?timeout=' + (prof === 'desktop' ? 1800 : 900));
+      await api('POST', '/vms/' + enc(name) + '/start');
+      await api('POST', '/vms/' + enc(name) + '/wait?timeout=' + (prof === 'desktop' ? 1800 : 900));
     };
   }
 
-  $('startBtn').addEventListener('click', function () {
-    var vm = current();
+  function startMachine(vm) {
     if (!vm || pending[vm.name]) return;
-    runAction(vm.name, 'start', 'Starting ' + vm.name + '. The first start can take several minutes.',
-      vm.name + ' is ready.', 'Start failed', startWork(vm.name, vm.profile));
-  });
+    runAction(vm.name, 'start', vm.name + ' is ready.', 'Start failed', startWork(vm.name, vm.profile));
+  }
 
-  $('stopBtn').addEventListener('click', function () {
-    var vm = current();
+  function stopMachine(vm) {
     if (!vm || pending[vm.name]) return;
-    runAction(vm.name, 'stop', 'Stopping ' + vm.name + '...', vm.name + ' stopped.', 'Stop failed', async function () {
-      await api('POST', '/vms/' + vm.name + '/stop');
+    runAction(vm.name, 'stop', vm.name + ' stopped.', 'Stop failed', async function () {
+      await api('POST', '/vms/' + enc(vm.name) + '/stop');
     });
+  }
+
+  $('primaryBtn').addEventListener('click', function () {
+    var vm = current();
+    if (!vm) return;
+    if (vm.running) stopMachine(vm); else startMachine(vm);
   });
 
-  $('rmBtn').addEventListener('click', function () {
+  $('retryBtn').addEventListener('click', function () { startMachine(current()); });
+
+  // Destructive actions ask first. The confirm button names the machine.
+  function confirmBox(title, text, okLabel) {
+    return new Promise(function (resolve) {
+      var scrim = $('cfmScrim');
+      var prev = document.activeElement;
+      setText($('cfmTitle'), title);
+      setText($('cfmText'), text);
+      setText($('cfmOk'), okLabel);
+      var done = function (ok) {
+        dropLayer('cfm');
+        scrim.classList.remove('on');
+        scrim.setAttribute('aria-hidden', 'true');
+        if (prev && prev.focus) prev.focus();
+        resolve(ok);
+      };
+      openLayer('cfm', function () { done(false); });
+      $('cfmOk').onclick = function () { done(true); };
+      $('cfmCancel').onclick = function () { done(false); };
+      scrim.classList.add('on');
+      scrim.setAttribute('aria-hidden', 'false');
+      $('cfmCancel').focus();
+    });
+  }
+
+  // ---------- the More menu ----------
+
+  function setMenu(open) {
+    var menu = $('moreMenu');
+    menu.hidden = !open;
+    $('moreBtn').setAttribute('aria-expanded', String(open));
+    if (open) openLayer('menu', function () { setMenu(false); });
+    else dropLayer('menu');
+  }
+
+  $('moreBtn').addEventListener('click', function (e) {
+    e.stopPropagation();
+    setMenu($('moreMenu').hidden);
+  });
+  document.addEventListener('click', function (e) {
+    if (!$('moreMenu').hidden && !e.target.closest('.menu-wrap')) setMenu(false);
+  });
+
+  function copyText(text, doneMsg) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text).then(function () { toast(doneMsg); }, function () { toast('Copy failed.', true); });
+    } else {
+      toast('Copy is not available here.', true);
+    }
+  }
+
+  $('copySshBtn').addEventListener('click', function () {
     var vm = current();
+    setMenu(false);
+    if (vm && vm.ssh) copyText(vm.ssh, 'SSH command copied.');
+  });
+  $('sshCopy').addEventListener('click', function () {
+    var vm = current();
+    if (vm && vm.ssh) copyText(vm.ssh, 'SSH command copied.');
+  });
+
+  $('rmBtn').addEventListener('click', async function () {
+    var vm = current();
+    setMenu(false);
     if (!vm || pending[vm.name]) return;
-    if (!window.confirm('Remove ' + vm.name + '? Its disk and keys are deleted and cannot be recovered.')) return;
-    runAction(vm.name, 'remove', 'Removing ' + vm.name + '...', vm.name + ' removed.', 'Remove failed', async function () {
-      await api('DELETE', '/vms/' + vm.name);
+    var ok = await confirmBox('Remove ' + vm.name + '?',
+      'Its disk and keys are deleted and cannot be recovered.', 'Remove ' + vm.name);
+    if (!ok) return;
+    runAction(vm.name, 'remove', vm.name + ' removed.', 'Remove failed', async function () {
+      await api('DELETE', '/vms/' + enc(vm.name));
       selected = null;
       showDetail(false);
     });
+  });
+
+  $('alertDismiss').addEventListener('click', function () {
+    var vm = current();
+    if (!vm) return;
+    if (lastErr[vm.name]) delete lastErr[vm.name];
+    else if (vm.guestUpdateError) warnSeen[vm.name] = vm.guestUpdateError;
+    render();
   });
 
   $('backBtn').addEventListener('click', function () {
@@ -351,192 +583,239 @@
     render();
   });
 
+  $('daemonRetry').addEventListener('click', function () {
+    refresh();
+  });
+
+  // ---------- live screen (screen.js) ----------
+
+  function alertFor(name, msg, isErr) {
+    if (isErr) {
+      lastErr[name] = msg;
+      render();
+    } else {
+      toast(msg, false);
+    }
+  }
+
+  $('liveScreenBtn').addEventListener('click', async function () {
+    var vm = current();
+    if (!vm || !vm.running || !vm.screen) return;
+    if (liveScreenVm === vm.name && !$('vmScreen').hidden) { stopLiveScreen(); render(); return; }
+    if (!window.VmScreen) { toast('The live screen module did not load.', true); return; }
+    try {
+      var info = await api('GET', '/vms/' + enc(vm.name) + '/screen-info');
+      var wsUrl = base.replace(/^http/, 'ws') + '/vms/' + enc(vm.name) + '/screen?token=' + encodeURIComponent(token);
+      liveScreenVm = vm.name;
+      window.VmScreen.open($('vmScreen'), {
+        wsUrl: wsUrl,
+        password: info.vncPassword,
+        onStatus: function (msg, isErr) { alertFor(vm.name, msg, isErr); },
+      });
+      render();
+    } catch (e) {
+      lastErr[vm.name] = 'Live screen failed: ' + (e.message || String(e));
+      render();
+    }
+  });
+
   $('shotBtn').addEventListener('click', function () {
     var vm = current();
     if (vm && vm.running && vm.profile === 'desktop') showShot(vm.name);
   });
 
-  // ---------- file upload ----------
+  // ---------- files ----------
 
-  // The picked file is the raw request body. The daemon streams it into the machine's home folder
-  // and answers with the path it wrote.
-  async function uploadFile(name, file) {
-    var url = base + '/vms/' + encodeURIComponent(name) + '/files?to=' + encodeURIComponent('~/') +
-      '&name=' + encodeURIComponent(file.name);
-    var response = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/octet-stream', authorization: 'Bearer ' + token },
-      body: file,
+  // The picked file is the raw request body. The daemon streams it into the chosen folder and answers
+  // with the path it wrote. XHR is used so the progress row can show the upload.
+  function uploadFile(name, file, dest, onProgress) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', base + '/vms/' + enc(name) + '/files?to=' + encodeURIComponent(dest) +
+        '&name=' + encodeURIComponent(file.name));
+      xhr.setRequestHeader('content-type', 'application/octet-stream');
+      xhr.setRequestHeader('authorization', 'Bearer ' + token);
+      xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+      xhr.onload = function () {
+        var data = {};
+        try { data = JSON.parse(xhr.responseText || '{}'); } catch (e) { /* empty body */ }
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.error || ('HTTP ' + xhr.status)));
+      };
+      xhr.onerror = function () { reject(new Error('the daemon did not answer')); };
+      xhr.send(file);
     });
-    var data = {};
-    try { data = await response.json(); } catch (e) { /* empty body */ }
-    if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status));
-    return data;
+  }
+
+  async function uploadTo(vm, file) {
+    if (!vm || !vm.running) { toast('Start the machine first.', true); return; }
+    if (uploading[vm.name]) return;
+    var dest = $('destInput').value.trim() || '~/';
+    uploading[vm.name] = { file: file.name, pct: 0 };
+    render();
+    try {
+      var r = await uploadFile(vm.name, file, dest, function (p) {
+        if (uploading[vm.name]) uploading[vm.name].pct = p;
+        if (selected === vm.name) renderSession(vm);
+      });
+      uploads[vm.name] = [{ name: file.name, remotePath: r.remotePath }].concat(uploads[vm.name] || []).slice(0, 5);
+      toast('Uploaded ' + file.name + ' to ' + r.remotePath);
+    } catch (e) {
+      lastErr[vm.name] = 'Upload failed: ' + (e.message || String(e));
+    } finally {
+      delete uploading[vm.name];
+      render();
+    }
   }
 
   $('uploadBtn').addEventListener('click', function () {
     var vm = current();
     if (!vm || !vm.running || uploading[vm.name]) return;
     $('uploadInput').value = '';
-    $('uploadInput').dataset.vm = vm.name;
     $('uploadInput').click();
   });
 
-  $('uploadInput').addEventListener('change', async function () {
-    var input = $('uploadInput');
-    var file = input.files && input.files[0];
-    var name = input.dataset.vm;
-    if (!file || !name || uploading[name]) return;
-    uploading[name] = true;
-    note('Uploading ' + file.name + ' to ' + name + '...');
-    render();
-    try {
-      var r = await uploadFile(name, file);
-      note('Uploaded ' + file.name + ' to ' + r.remotePath + ' on ' + name + '.');
-    } catch (e) {
-      note('Upload failed: ' + (e.message || String(e)), true);
-    } finally {
-      delete uploading[name];
-      render();
-    }
+  $('uploadInput').addEventListener('change', function () {
+    var file = $('uploadInput').files && $('uploadInput').files[0];
+    if (file) uploadTo(current(), file);
   });
 
-  // ---------- live screen (screen.js) ----------
-
-  function stopLiveScreen() {
-    if (window.VmScreen) window.VmScreen.close();
-    setHidden($('vmScreen'), true);
-    liveScreenVm = null;
-  }
-
-  // Closes the live view when its machine is stopped, removed, or no longer selected.
-  function syncLiveScreen(vm) {
-    if ($('vmScreen').hidden) return;
-    if (!vm || !vm.running || vm.name !== liveScreenVm) stopLiveScreen();
-  }
-
-  $('liveScreenBtn').addEventListener('click', async function () {
+  var drop = $('dropZone');
+  drop.addEventListener('dragover', function (e) {
+    e.preventDefault();
     var vm = current();
-    if (!vm || !vm.running || !vm.screen) return;
-    if (!$('vmScreen').hidden) { stopLiveScreen(); return; }
-    if (!window.VmScreen) { note('The live screen module did not load.', true); return; }
-    try {
-      var info = await api('GET', '/vms/' + encodeURIComponent(vm.name) + '/screen-info');
-      var wsUrl = base.replace(/^http/, 'ws') + '/vms/' + encodeURIComponent(vm.name) +
-        '/screen?token=' + encodeURIComponent(token);
-      setHidden($('vmScreen'), false);
-      liveScreenVm = vm.name;
-      window.VmScreen.open($('vmScreen'), {
-        wsUrl: wsUrl,
-        password: info.vncPassword,
-        onStatus: function (msg, isErr) { note(msg, isErr); },
-      });
-    } catch (e) {
-      note(e.message || String(e), true);
-    }
+    if (vm && vm.running && !uploading[vm.name]) drop.classList.add('over');
+  });
+  drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
+  drop.addEventListener('drop', function (e) {
+    e.preventDefault();
+    drop.classList.remove('over');
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) uploadTo(current(), file);
   });
 
-  // ---------- New VM dialog ----------
+  // ---------- recording (desktop only) ----------
+
+  $('recBtn').addEventListener('click', async function () {
+    var vm = current();
+    if (!vm || !vm.running || vm.profile !== 'desktop') return;
+    if (recording[vm.name]) {
+      try {
+        var r = await api('POST', '/vms/' + enc(vm.name) + '/record/stop');
+        lastRec[vm.name] = r.file || recording[vm.name].out;
+        delete recording[vm.name];
+        toast('Recording saved.');
+      } catch (e) {
+        lastErr[vm.name] = 'Stop recording failed: ' + (e.message || String(e));
+      }
+      render();
+      return;
+    }
+    if (!dataDir) {
+      lastErr[vm.name] = 'Recording needs the Rocket data folder, which the app could not read.';
+      render();
+      return;
+    }
+    var stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    var out = joinPath(dataDir, ['recordings', vm.name + '-' + stamp + '.mp4']);
+    try {
+      await api('POST', '/vms/' + enc(vm.name) + '/record/start', { out: out, fps: 10 });
+      recording[vm.name] = { out: out, startedAt: Date.now() };
+      toast('Recording started.');
+    } catch (e) {
+      lastErr[vm.name] = 'Start recording failed: ' + (e.message || String(e));
+    }
+    render();
+  });
+
+  $('recCopy').addEventListener('click', function () {
+    var p = $('recCopy').dataset.path;
+    if (p) copyText(p, 'Path copied.');
+  });
+
+  // ---------- New machine dialog ----------
 
   function setMk(open) {
-    $('mkScrim').classList.toggle('on', open);
-    $('mkScrim').setAttribute('aria-hidden', String(!open));
-    if (open) { $('mkErr').textContent = ''; $('mkName').focus(); }
+    var scrim = $('mkScrim');
+    scrim.classList.toggle('on', open);
+    scrim.setAttribute('aria-hidden', String(!open));
+    if (open) {
+      setText($('mkErr'), '');
+      openLayer('mk', function () { setMk(false); });
+      $('mkName').focus();
+    } else {
+      dropLayer('mk');
+    }
   }
-  function mkErr(msg) { $('mkErr').textContent = msg || ''; }
+  function mkErr(msg) { setText($('mkErr'), msg || ''); }
 
   $('newVm').addEventListener('click', function () { setMk(true); });
+  $('emptyNew').addEventListener('click', function () { setMk(true); });
+  $('mkCancel').addEventListener('click', function () { setMk(false); });
   $('mkScrim').addEventListener('click', function (e) { if (e.target === $('mkScrim')) setMk(false); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setMk(false); });
 
-  // Dropdowns: one trigger opens its list; picking an option sets it and closes the list.
-  function dropdown(ddId, onPick) {
-    var dd = $(ddId);
-    dd.querySelector('.mk-trig').addEventListener('click', function () {
-      all('.mk-dd.open').forEach(function (o) { if (o !== dd) o.classList.remove('open'); });
-      dd.classList.toggle('open');
-    });
-    all('.mk-opt', dd).forEach(function (opt) {
-      opt.addEventListener('click', function () {
-        all('.mk-opt', dd).forEach(function (o) { o.removeAttribute('data-on'); });
-        opt.setAttribute('data-on', '');
-        dd.classList.remove('open');
-        onPick(opt);
-      });
-    });
-  }
-
-  dropdown('mkProfDd', function (opt) {
-    profile = opt.dataset.profile;
-    $('mkProfVal').textContent = opt.querySelector('span').textContent;
+  // The native selects are keyboard accessible. Choosing a desktop type raises memory to its minimum.
+  $('mkProf').addEventListener('change', function () {
+    profile = $('mkProf').value;
     if (profile === 'desktop' && res.memoryMB < 4096) {
       res = { cpus: 2, memoryMB: 4096 };
-      $('mkResVal').textContent = '2 vCPU · 4 GB';
+      $('mkRes').value = '2:4096';
     }
   });
-  dropdown('mkResDd', function (opt) {
-    res = { cpus: Number(opt.dataset.cpu), memoryMB: Number(opt.dataset.mem) };
-    $('mkResVal').textContent = opt.querySelector('span').textContent;
+  $('mkRes').addEventListener('change', function () {
+    var parts = $('mkRes').value.split(':');
+    res = { cpus: Number(parts[0]), memoryMB: Number(parts[1]) };
   });
 
   $('mkDone').addEventListener('click', async function () {
     var name = $('mkName').value.trim();
     if (!name) { mkErr('Give the machine a name.'); return; }
     if (pending[name]) { mkErr(name + ' is already being changed.'); return; }
-    var prof = profile;
+    var prof = $('mkProf').value;
     var memory = prof === 'desktop' ? Math.max(res.memoryMB, 4096) : res.memoryMB;
     $('mkDone').disabled = true;
     mkErr('');
-    note('Creating ' + name + '. The first machine of each kind downloads its base image, which can take several minutes.');
+    pending[name] = 'create';
+    render();
     try {
       await api('POST', '/vms', { name: name, profile: prof, cpus: res.cpus, memoryMB: memory });
     } catch (e) {
+      delete pending[name];
       $('mkDone').disabled = false;
       mkErr(e.message);
-      note('Create failed: ' + e.message, true);
+      render();
       return;
     }
-    // The machine exists and was started by the create call. Close the dialog now, then wait for it to be ready.
+    delete pending[name];
+    // The machine exists and was started by the create call. Close the dialog, then wait for it to be ready.
     selected = name;
     showDetail(true);
     $('mkName').value = '';
     setMk(false);
     $('mkDone').disabled = false;
     await refresh();
-    await runAction(name, 'start', 'Created ' + name + '. Waiting for it to be ready...',
-      name + ' is ready.', 'Not ready', startWait(name, prof));
+    runAction(name, 'start', name + ' is ready.', 'Not ready', async function () {
+      await api('POST', '/vms/' + enc(name) + '/wait?timeout=' + (prof === 'desktop' ? 1800 : 900));
+    });
   });
 
-  function startWait(name, prof) {
-    return async function () {
-      await api('POST', '/vms/' + name + '/wait?timeout=' + (prof === 'desktop' ? 1800 : 900));
-    };
-  }
-
-  // ---------- theme, ssh popover, skills ----------
+  // ---------- theme, skills ----------
 
   $('themeTgl').addEventListener('click', function () {
-    document.documentElement.classList.toggle('dark');
+    var dark = document.documentElement.classList.toggle('dark');
+    try { localStorage.setItem('rocket.theme', dark ? 'dark' : 'light'); } catch (e) { /* no storage */ }
   });
 
-  $('sshBtn').addEventListener('click', function () {
-    var open = $('sshPop').classList.toggle('open');
-    $('sshBtn').setAttribute('aria-expanded', String(open));
-    $('sshPop').setAttribute('aria-hidden', String(!open));
-  });
-  $('sshCopy').addEventListener('click', function () {
-    var text = $('sshCmd').textContent;
-    if (navigator.clipboard) navigator.clipboard.writeText(text).catch(function () {});
-    $('sshCopyTxt').textContent = 'Copied';
-    setTimeout(function () { $('sshCopyTxt').textContent = 'Copy'; }, 1400);
-  });
-
-  $('skillsTab').addEventListener('click', function () {
+  function setSkills(open) {
     var panel = $('skPanel');
-    var open = panel.hasAttribute('hidden');
-    if (open) panel.removeAttribute('hidden'); else panel.setAttribute('hidden', '');
+    panel.hidden = !open;
     $('skillsTab').setAttribute('aria-expanded', String(open));
-  });
+    if (open) openLayer('sk', function () { setSkills(false); });
+    else dropLayer('sk');
+  }
+  $('skillsTab').addEventListener('click', function () { setSkills($('skPanel').hidden); });
+  $('skClose').addEventListener('click', function () { setSkills(false); });
+
   all('.sk-opt').forEach(function (opt) {
     opt.addEventListener('click', function () {
       opt.setAttribute('aria-pressed', opt.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
@@ -559,9 +838,9 @@
     $('skInstall').disabled = false;
   });
 
-  // ---------- app update icon (next to Skills) ----------
+  // ---------- app update icon (in the rail footer) ----------
   // The backend (update.rs) sends update://state. States: idle (hidden), downloading (ring with progress),
-  // ready (click restarts to update), error (red dot; click retries). The label shows on hover (title).
+  // ready (click restarts to update), error (click retries). The label shows on hover (title).
 
   var RING_LEN = 62.83; // 2 * pi * 10, the ring's radius in the SVG
 
@@ -595,6 +874,16 @@
     }
   });
 
+  // ---------- clock: elapsed time for starts and recordings ----------
+
+  setInterval(function () {
+    var vm = current();
+    if (!vm || pending[vm.name] || recording[vm.name]) {
+      if (vm && recording[vm.name]) renderRecording(vm);
+      if (vm && pending[vm.name]) renderScreen(vm, stateOf(vm));
+    }
+  }, 1000);
+
   // ---------- boot ----------
 
   // The splash shows while the backend starts the daemon and loads the machine list (see startup_status).
@@ -615,13 +904,26 @@
     }
   }
 
+  // The daemon's data folder (GET /health needs no token). Used as the default recording folder.
+  async function loadDataDir() {
+    try {
+      var r = await fetch(base + '/health');
+      var d = await r.json();
+      dataDir = d.dataDir || null;
+    } catch (e) {
+      dataDir = null;
+    }
+  }
+
   async function boot() {
     window.__TAURI__.event.listen('update://state', function (e) { renderUpdate(e.payload); });
     T.invoke('update_state').then(renderUpdate, function () {});
     var st = await waitForStartup();
     if (st.done && st.error) {
       document.body.classList.remove('booting');
-      note(st.error, true);
+      pollFailed = true;
+      downMsg = st.error;
+      render();
       return;
     }
     if (st.done && st.token && Array.isArray(st.vms)) {
@@ -630,10 +932,11 @@
       applyList(st.vms);
       document.body.classList.remove('booting');
     } else {
-      // Timed out: show the main UI now. refresh() reads the token and reports any failure as an error note.
+      // Timed out: show the main UI now. refresh() reads the token and reports any failure as the daemon-down state.
       document.body.classList.remove('booting');
       await refresh();
     }
+    loadDataDir();
     setInterval(refresh, 4000);
   }
 
@@ -661,7 +964,7 @@
     syncMax();
 
     // With no bar to grab, the header areas drag the window. Presses on controls are left alone.
-    var NO_DRAG = 'button, a, input, .ssh-pop';
+    var NO_DRAG = 'button, a, input, select, .menu';
     ['.side-head', '.main-head'].forEach(function (sel) {
       var area = document.querySelector(sel);
       if (!area) return;
@@ -676,6 +979,7 @@
     });
   }
 
+  // Theme from localStorage was applied before the first paint (index.html). Nothing to do here.
   wireTitlebar();
   boot();
 })();

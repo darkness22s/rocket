@@ -52,7 +52,8 @@ try {
   await page.locator('.main-head').dispatchEvent('mousedown', { button: 0 });
   expect(JSON.stringify(await calls()) === '["startDragging"]', `mousedown on .main-head recorded ${JSON.stringify(await calls())}`);
   await reset();
-  await page.locator('#sshBtn').dispatchEvent('mousedown', { button: 0 });
+  // #moreBtn replaced #sshBtn in the header (desktop UI redesign): both are header buttons that must not drag.
+  await page.locator('#moreBtn').dispatchEvent('mousedown', { button: 0 });
   expect((await calls()).length === 0, `mousedown on #sshBtn recorded ${JSON.stringify(await calls())}`);
   await reset();
 
