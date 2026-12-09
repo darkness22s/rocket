@@ -965,7 +965,7 @@
 
     // With no bar to grab, the header areas drag the window. Presses on controls are left alone.
     var NO_DRAG = 'button, a, input, select, .menu';
-    ['.rail-head', '.detail-head'].forEach(function (sel) {
+    ['.side-head', '.main-head'].forEach(function (sel) {
       var area = document.querySelector(sel);
       if (!area) return;
       area.addEventListener('mousedown', function (e) {
