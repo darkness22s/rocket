@@ -14,6 +14,7 @@ const wsProxy = require('./wsProxy');
 const stats = require('./stats');
 const record = require('./record');
 const transfer = require('./transfer');
+const android = require('./android');
 
 // Webview origins used by the Rocket desktop app (Tauri on Windows uses http://tauri.localhost).
 const ALLOWED_ORIGINS = new Set(['tauri://localhost', 'http://tauri.localhost']);
@@ -136,6 +137,14 @@ function startServer(port) {
         if (req.method === 'GET' && sub === 'tools') return send(res, 200, await gui.listTools(name));
         if (req.method === 'POST' && sub === 'call') return send(res, 200, await gui.callTool(name, body.tool, body.args));
         return send(res, 404, { error: 'gui routes: GET /vms/{name}/gui/tools, POST /vms/{name}/gui/call' });
+      }
+
+      // Android emulator (android-emu profile, see android.js).
+      if (name && action === 'android') {
+        if (req.method === 'GET' && !sub) return send(res, 200, await android.status(name));
+        if (req.method === 'POST' && sub === 'start') return send(res, 200, await android.start(name, { acceptLicense: body.acceptLicense === true }));
+        if (req.method === 'POST' && sub === 'stop') return send(res, 200, await android.stop(name));
+        return send(res, 404, { error: 'android routes: GET /vms/{name}/android, POST /vms/{name}/android/start, POST /vms/{name}/android/stop' });
       }
 
       if (!name) {

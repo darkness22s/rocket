@@ -124,3 +124,44 @@ test('box limits: 10 boxes and 80% of host RAM by default, both overridable by e
   assert.deepEqual(boxLimits({}, 8192), { maxBoxes: 10, budgetMB: 6553 });
   assert.deepEqual(boxLimits({ VMCTL_BOX_MAX: '4', VMCTL_BOX_BUDGET_MB: '2000' }, 8192), { maxBoxes: 4, budgetMB: 2000 });
 });
+
+test('android-emu profile: Ubuntu base, nested KVM, no Docker, kind vm, emulator-sized defaults', () => {
+  const p = PROFILES['android-emu'];
+  assert.equal(p.base, 'ubuntu');
+  assert.equal(p.kind, 'vm');
+  assert.equal(p.requiresNestedKvm, true);
+  assert.equal(p.noDocker, true);
+  assert.equal(p.screen, true);
+  assert.equal(p.cpus, 4);
+  assert.equal(p.memoryMB, 8192);
+  assert.equal(p.diskGB, 30);
+  for (const pkg of ['openjdk-17-jre-headless', 'libpulse0', 'libnss3', 'libxcomposite1', 'libxcursor1', 'libgl1', 'unzip']) {
+    assert.ok(p.packages.includes(pkg), `missing ${pkg}`);
+  }
+});
+
+test('android-emu user-data: X display and VNC units, kvm access, ready marker, and no Docker or CUA', () => {
+  const ud = userData({ name: 'droid', profile: 'android-emu', sshPublicKey: 'ssh-ed25519 AAAA droid', vncPassword: 'pw' });
+  assert.ok(ud.startsWith('#cloud-config'));
+  assert.ok(ud.includes('ssh-ed25519 AAAA droid'));
+  assert.ok(ud.includes('/etc/systemd/system/vmctl-xorg.service'));
+  assert.ok(ud.includes('/etc/systemd/system/vmctl-vnc.service'));
+  assert.ok(ud.includes('usermod -aG kvm ubuntu'));
+  assert.ok(ud.includes('/var/lib/vmctl-ready'));
+  assert.ok(!ud.includes('docker.io'));
+  assert.ok(!ud.includes('vmctl-install-cua'));
+  assert.ok(!ud.includes('/opt/android-sdk/emulator'), 'the SDK must not be fetched before the licence is accepted');
+});
+
+test('nested KVM check returns a boolean and is false off Linux x86_64', () => {
+  const P = require('../src/platform');
+  assert.equal(typeof P.nestedKvm(), 'boolean');
+  if (P.OS !== 'linux' || P.HOST_ARCH !== 'x86_64') assert.equal(P.nestedKvm(), false);
+});
+
+test('android-emu create is refused without nested KVM (400, before any download)', async () => {
+  const P = require('../src/platform');
+  const { create, HttpError } = require('../src/vm');
+  if (P.nestedKvm()) return; // only meaningful on hosts without nested KVM
+  await assert.rejects(create({ name: 'droid1', profile: 'android-emu' }), (e) => e instanceof HttpError && e.status === 400 && /nested KVM/.test(e.message));
+});

@@ -8,6 +8,9 @@
 //   box     - Alpine with sshd and sudo, a small GUI (Xorg, openbox, tint2, xterm, pcmanfm) and Chromium.
 //             No Docker. Sized so one host runs up to 10 at once (see the memory budget in vm.js).
 //             Access as user "alpine". The screen streams over VNC, like desktop.
+//   android-emu - Ubuntu with the X display and VNC of desktop, plus the Android emulator's packages and KVM access.
+//             No Docker. The SDK and AVD are installed on the first start (android.js), after the licence is accepted.
+//             Access as user "ubuntu". Needs nested KVM on the host (Linux x86_64 only).
 
 const ALPINE_COMMON = ['openssh', 'sudo', 'docker', 'docker-cli-compose', 'git', 'curl', 'bash'];
 
@@ -36,6 +39,20 @@ const PROFILES = {
     description: 'Ubuntu 24.04 desktop (Xorg + openbox, tint2 taskbar, pcmanfm Files, Google Chrome, AT-SPI) with Docker and CUA Driver',
     memoryMB: 4096,
     diskGB: 25,
+    screen: true, // Live screen in the app
+  },
+  'android-emu': {
+    kind: 'vm', // not a box: it does not count against the box limits
+    base: 'ubuntu',
+    user: 'ubuntu',
+    description: 'Ubuntu with an Android emulator (SDK, API 34 google_apis x86_64 image, AVD "rocket"), Live screen. Needs nested KVM on a Linux x86_64 host',
+    cpus: 4,
+    memoryMB: 8192,
+    diskGB: 30,
+    noDocker: true, // ready means the packages are installed; there is no Docker
+    requiresNestedKvm: true,
+    packages: ['openjdk-17-jre-headless', 'libpulse0', 'libnss3', 'libxcomposite1', 'libxcursor1', 'libgl1', 'unzip',
+      'xserver-xorg-core', 'xserver-xorg-video-dummy', 'xinit', 'x11vnc', 'curl', 'wget', 'ca-certificates'],
     screen: true, // Live screen in the app
   },
   box: {
@@ -736,10 +753,46 @@ function boxUserData({ name, sshPublicKey, vncPassword }) {
   ].join('\n');
 }
 
+// Android emulator: the X display and VNC of the desktop profile (same units), the emulator's packages and
+// KVM access for the user. The SDK is not downloaded here: the licence must be accepted first (see android.js).
+function androidEmuUserData({ name, sshPublicKey, vncPassword }) {
+  const pkgs = PROFILES['android-emu'].packages.join(' ');
+  return [
+    '#cloud-config',
+    `hostname: ${name}`,
+    'ssh_pwauth: false',
+    'ssh_authorized_keys:',
+    `  - ${sshPublicKey}`,
+    'write_files:',
+    '  - path: /etc/X11/xorg-vmctl.conf',
+    '    permissions: "0644"',
+    '    content: |',
+    block(XORG_CONF, '      '),
+    '  - path: /etc/systemd/system/vmctl-xorg.service',
+    '    permissions: "0644"',
+    '    content: |',
+    block(XORG_UNIT, '      '),
+    '  - path: /etc/systemd/system/vmctl-vnc.service',
+    '    permissions: "0644"',
+    '    content: |',
+    block(VNC_UNIT, '      '),
+    '  - path: /etc/vmctl-vnc.pass',
+    '    permissions: "0600"',
+    `    content: "${vncPassword}"`, // quoted: a base64url value must stay a string in YAML
+    'runcmd:',
+    `  - ["sh", "-c", "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y ${pkgs}"]`,
+    '  - ["sh", "-c", "usermod -aG kvm ubuntu; mkdir -p /opt/android-sdk && chown ubuntu:ubuntu /opt/android-sdk"]',
+    '  - ["sh", "-c", "systemctl daemon-reload && systemctl enable --now vmctl-xorg.service && sleep 3 && systemctl enable --now vmctl-vnc.service"]',
+    '  - ["sh", "-c", "touch /var/lib/vmctl-ready"]',
+    '',
+  ].join('\n');
+}
+
 function userData(vm) {
   const profile = PROFILES[vm.profile];
   if (!profile) throw new Error(`unknown profile ${vm.profile}`);
   if (profile.kind === 'box') return boxUserData(vm);
+  if (vm.profile === 'android-emu') return androidEmuUserData(vm);
   return profile.base === 'ubuntu' ? ubuntuUserData(vm) : alpineUserData(vm);
 }
 
