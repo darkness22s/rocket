@@ -113,6 +113,14 @@ function startServer(port) {
 
       const body = req.method === 'POST' ? await readBody(req) : {};
 
+      // Cloud boxes (Hetzner) have no local QEMU, QMP, VNC or GUI bridge yet. Say so instead of failing oddly.
+      if (name && ['gui', 'record', 'stats', 'screen-info'].includes(action)) {
+        const target = vm.readVm(name);
+        if (target && target.provider === 'hetzner') {
+          return send(res, 409, { error: 'not available for cloud boxes yet: live screen, GUI, recording and stats need a local VM' });
+        }
+      }
+
       // Session recording (see record.js). Works on desktop machines only: it reads the same VNC stream as the live screen.
       if (name && action === 'record' && req.method === 'POST') {
         if (sub === 'start') return send(res, 200, await record.start(name, body));
@@ -204,6 +212,7 @@ function startServer(port) {
 
   server.listen(port, '127.0.0.1', () => {
     console.log(JSON.stringify({ listening: `http://127.0.0.1:${port}`, dataDir: P.dataDir(), tokenFile: path.join(P.dataDir(), 'token') }));
+    require('./cloud').startReaper(); // hibernates idle or overdue cloud boxes; runs now and every 5 minutes
   });
   server.on('error', (e) => {
     console.error(JSON.stringify({ error: e.code === 'EADDRINUSE' ? `port ${port} is already in use (is rocket serve already running?)` : e.message }));

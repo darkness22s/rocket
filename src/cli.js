@@ -12,6 +12,10 @@ const USAGE = `rocket - small Linux VMs with Docker, on Windows, Linux and macOS
   rocket create <name> [--profile docker|android|box|android-emu] [--cpus 2] [--memory 2048] [--disk 20] [--no-start]
                                         box: 2 CPU, 2 GB, 5 GB, no Docker, small GUI with Chromium; up to 10 running per host
                                         android-emu: Android emulator, needs nested KVM (Linux x86_64 only)
+  rocket create <name> --provider hetzner [--region fsn1] [--size cx22] [--no-start]
+                                        a cloud box on Hetzner (docker profile, Debian 12); needs a token (see cloud login)
+  rocket cloud login hetzner [--token <t>]
+                                        save a Hetzner API token (or pipe it on stdin, which keeps it out of shell history)
   rocket android <name> start [--accept-android-sdk-license]
                                         install the SDK on first use and start the emulator (accept the Android SDK licence once)
   rocket android <name> stop
@@ -161,11 +165,20 @@ async function main(argv) {
       return out(await api('POST', '/vms', {
         name,
         profile: flags.profile,
+        provider: flags.provider,
+        region: flags.region,
+        serverType: flags.size,
         cpus: num(flags.cpus),
         memoryMB: num(flags.memory),
         diskGB: num(flags.disk),
         start: !flags['no-start'],
       }));
+    case 'cloud': {
+      // Runs in this process: it only saves the token locally and checks it with Hetzner.
+      if (pos[0] !== 'login' || pos[1] !== 'hetzner') throw new Error('usage: rocket cloud login hetzner [--token <t>]');
+      const token = typeof flags.token === 'string' ? flags.token : fs.readFileSync(0, 'utf8');
+      return out(await require('./cloud').login(token));
+    }
     case 'list':
       return out(await api('GET', '/vms'));
     case 'info':

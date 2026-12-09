@@ -59,13 +59,28 @@ function isAlive(pid) {
     return e.code === 'EPERM';
   }
 }
+// A cloud box is running when it has a server. A local VM is running when its QEMU process is alive.
+function isRunning(vm) {
+  if (vm.provider === 'hetzner') return Boolean(vm.remote && vm.remote.serverId);
+  return isAlive(vm.pid);
+}
+
+// Where ssh goes. Local VMs: the host forward on 127.0.0.1. Cloud boxes: the public IP, with the host key pinned.
+function sshTarget(vm) {
+  if (vm.provider === 'hetzner') {
+    return { host: vm.remote && vm.remote.ip, port: 22, hostsFile: path.join(vmDir(vm.name), 'known_hosts'), strict: 'yes' };
+  }
+  return { host: '127.0.0.1', port: vm.sshPort, hostsFile: os.devNull, strict: 'no' };
+}
+
 function view(vm) {
   const { keyPath, disk, sshPublicKey, vncPassword, ...rest } = vm; // eslint-disable-line no-unused-vars
+  const t = sshTarget(vm);
   return {
     ...rest,
-    running: isAlive(vm.pid),
+    running: isRunning(vm),
     screen: seed.hasScreen(vm.profile), // the app shows a live screen for this VM
-    ssh: `ssh -i ${keyPath} -p ${vm.sshPort} ${vm.user}@127.0.0.1`,
+    ssh: t.host ? `ssh -i ${keyPath} -p ${t.port} ${vm.user}@${t.host}` : null,
   };
 }
 function tail(file, lines) {
@@ -182,7 +197,7 @@ function qmp(port, command) {
 
 // ---------- commands ----------
 
-async function create({ name, profile = 'docker', cpus, memoryMB, diskGB, start = true }, apiPort) {
+async function create({ name, profile = 'docker', provider = 'local', region, serverType, cpus, memoryMB, diskGB, start = true }, apiPort) {
   if (!validateName(name)) {
     throw new HttpError(400, 'name must be 2-31 chars: lowercase letters, digits, dashes; start with a letter');
   }
@@ -202,6 +217,8 @@ async function create({ name, profile = 'docker', cpus, memoryMB, diskGB, start 
     }
   }
   if (readVm(name)) throw new HttpError(409, `vm "${name}" already exists`);
+  if (provider !== 'local' && provider !== 'hetzner') throw new HttpError(400, 'provider must be "local" or "hetzner"');
+  if (provider === 'hetzner') return require('./cloud').create({ name, profile, region, serverType, start });
 
   const base = await image.ensureBaseImage(prof.base, P.HOST_ARCH);
   const dir = vmDir(name);
@@ -272,7 +289,9 @@ function serializeBoxStart(fn) {
 }
 
 async function startVm(name) {
-  if (mustGet(name).kind !== 'box') return launchVm(name);
+  const v = mustGet(name);
+  if (v.provider === 'hetzner') return require('./cloud').start(name);
+  if (v.kind !== 'box') return launchVm(name);
   return serializeBoxStart(async () => {
     const vm = mustGet(name);
     if (isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is already running`);
@@ -320,6 +339,7 @@ async function launchVm(name) {
 
 async function stopVm(name, timeoutMs = 60000) {
   const vm = mustGet(name);
+  if (vm.provider === 'hetzner') return require('./cloud').hibernate(name);
   if (!isAlive(vm.pid)) {
     vm.pid = null;
     writeVm(vm);
@@ -343,31 +363,36 @@ async function stopVm(name, timeoutMs = 60000) {
 
 async function removeVm(name) {
   const vm = mustGet(name);
-  if (isAlive(vm.pid)) await stopVm(name, 30000);
+  // A cloud box is deleted first. If that fails, the record stays, so the server is not left without a record.
+  if (vm.provider === 'hetzner') await require('./cloud').remove(name);
+  else if (isAlive(vm.pid)) await stopVm(name, 30000);
   fs.rmSync(vmDir(name), { recursive: true, force: true });
   return { removed: vm.name };
 }
 
+// Local VMs use the host forward on 127.0.0.1. Cloud boxes use the public IP with the pinned host key.
 function sshArgs(vm, command) {
+  const t = sshTarget(vm);
   return [
     '-i', vm.keyPath,
-    '-p', String(vm.sshPort),
-    '-o', 'StrictHostKeyChecking=no',
-    '-o', `UserKnownHostsFile=${os.devNull}`, // host keys change every VM; NUL on Windows
+    '-p', String(t.port),
+    '-o', `StrictHostKeyChecking=${t.strict}`,
+    '-o', `UserKnownHostsFile=${t.hostsFile}`, // local: NUL, since host keys change every VM
     '-o', 'LogLevel=ERROR',
     '-o', 'ConnectTimeout=10',
     '-o', 'BatchMode=yes',
     '-o', 'IdentitiesOnly=yes',
-    `${vm.user}@127.0.0.1`,
+    `${vm.user}@${t.host}`,
     command,
   ];
 }
 
 function execIn(name, command, timeoutSec = 600) {
   const vm = mustGet(name);
-  if (!isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is not running`);
+  if (!isRunning(vm)) throw new HttpError(409, `vm "${name}" is not running`);
   const ssh = P.findExe('ssh');
   if (!ssh) throw new HttpError(500, 'ssh not found; run `rocket doctor`');
+  if (vm.provider === 'hetzner') require('./cloud').touch(name); // activity keeps a cloud box from being hibernated
   return new Promise((resolve, reject) => {
     const child = spawn(ssh, sshArgs(vm, command), { windowsHide: true });
     let stdout = '';
@@ -388,7 +413,7 @@ async function waitReady(name, timeoutSec = 600) {
   const end = Date.now() + timeoutSec * 1000;
   while (Date.now() < end) {
     const vm = mustGet(name);
-    if (!isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" stopped before becoming ready; see ${logPath(name)}`);
+    if (!isRunning(vm)) throw new HttpError(409, `vm "${name}" stopped before becoming ready; see ${logPath(name)}`);
     const noDocker = vm.kind === 'box' || Boolean(seed.PROFILES[vm.profile] && seed.PROFILES[vm.profile].noDocker);
     const check = noDocker ? 'test -f /var/lib/vmctl-ready' : 'test -f /var/lib/vmctl-ready && docker info >/dev/null 2>&1';
     const r = await execIn(name, check, 30).catch(() => null);
@@ -423,7 +448,7 @@ async function applyGuestMigrations(name) {
 }
 
 module.exports = {
-  HttpError, validateName, readVm, listVms, getVm,
+  HttpError, validateName, readVm, writeVm, vmDir, listVms, getVm,
   create, startVm, stopVm, removeVm, execIn, waitReady, qmp, sshArgs,
   boxLimits, boxCapacityError, BOX_OVERHEAD_MB,
 };
