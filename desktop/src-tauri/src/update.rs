@@ -14,13 +14,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::{daemon_up, data_dir, http_request, stop_daemon};
+use crate::{daemon_up, data_dir, http_request, http_request_from, stop_daemon};
 
 const REPO: &str = "darkness22s/rocket";
 const EVENT: &str = "update://state";
@@ -380,7 +380,31 @@ fn running_vms(token: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+// resume.json is read once by the next launch (see restore_vms). It only counts for this long after it is written.
+const RESUME_MAX_AGE_SECS: u64 = 10 * 60;
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 fn restart_now(app: &AppHandle) -> Result<(), String> {
+    let resume = update_dir()?.join("resume.json");
+    match restart_steps(app, &resume) {
+        Ok(()) => {
+            // 4. Exit this app. The installer and the relaunch run after it.
+            app.exit(0);
+            Ok(())
+        }
+        Err(e) => {
+            // Every failure path removes resume.json, so a stale file cannot start VMs on a later launch.
+            let _ = fs::remove_file(&resume);
+            Err(e)
+        }
+    }
+}
+
+// Steps 1-3 of a restart. Returns Ok once the installer is running and resume.json is written.
+fn restart_steps(app: &AppHandle, resume: &Path) -> Result<(), String> {
     let (file, version) = ready_target(app)?;
     let token = std::fs::read_to_string(data_dir().join("token"))
         .ok()
@@ -391,8 +415,6 @@ fn restart_now(app: &AppHandle) -> Result<(), String> {
         Some(t) if daemon_up() => running_vms(t)?,
         _ => Vec::new(),
     };
-    let resume = serde_json::json!({ "to": version, "vms": vms });
-    fs::write(update_dir()?.join("resume.json"), resume.to_string()).map_err(|e| e.to_string())?;
 
     // 2. Stop each VM cleanly (the daemon waits up to 60 s per VM, then kills it), then end the daemon.
     if let Some(t) = &token {
@@ -424,19 +446,46 @@ fn restart_now(app: &AppHandle) -> Result<(), String> {
     }
     cmd.spawn().map_err(|e| format!("could not start the installer: {e}"))?;
 
-    // 4. Exit this app. The installer and the relaunch run after it.
-    app.exit(0);
+    // resume.json is the last step, after the installer is running and just before this app exits. It records
+    // the version being installed, so the new app restores VMs only if the update went through.
+    let info = serde_json::json!({ "to": version, "vms": vms, "writtenAt": now_secs() });
+    if let Err(e) = fs::write(resume, info.to_string()) {
+        eprintln!("update: could not write resume.json, VMs will not be restarted: {e}");
+    }
     Ok(())
 }
 
 // ---------- start up: restore VMs and check on a timer ----------
 
-// After an update the new app starts the VMs that were running before. Runs once per launch, and only
-// if resume.json exists.
+// After an update the new app starts the VMs that were running before. Runs once per launch.
+// resume.json is consumed here: it is deleted before anything else, so a bad or old file is never acted on twice.
+// VMs start only when the file is recent and its version is this app's version.
 fn restore_vms(app: &AppHandle) {
     let Ok(dir) = update_dir() else { return };
     let path = dir.join("resume.json");
     if !path.exists() {
+        return;
+    }
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    let _ = fs::remove_file(&path);
+
+    let info: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    let to = info["to"].as_str().unwrap_or("").to_string();
+    let written = info["writtenAt"].as_u64().unwrap_or(0);
+    if written == 0 || now_secs().saturating_sub(written) >= RESUME_MAX_AGE_SECS {
+        return; // not written by a recent restart
+    }
+
+    let current = app.package_info().version.to_string();
+    if to != current {
+        // The update did not finish: show the error, and do not start any VM.
+        if !to.is_empty() {
+            set_error(
+                app,
+                Some(to.clone()),
+                format!("Update to {to} did not finish. Click to retry"),
+            );
+        }
         return;
     }
 
@@ -454,24 +503,10 @@ fn restore_vms(app: &AppHandle) {
         thread::sleep(Duration::from_secs(1));
     };
 
-    let text = fs::read_to_string(&path).unwrap_or_default();
-    let info: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    let to = info["to"].as_str().unwrap_or("").to_string();
-
     for name in info["vms"].as_array().into_iter().flatten().filter_map(|v| v.as_str()) {
-        if let Err(e) = http_request("POST", &format!("/vms/{name}/start"), &token) {
+        if let Err(e) = http_request_from("POST", &format!("/vms/{name}/start"), &token, Some("restore")) {
             eprintln!("update: could not start {name}: {e}");
         }
-    }
-    let _ = fs::remove_file(&path);
-
-    let current = app.package_info().version.to_string();
-    if !to.is_empty() && to != current {
-        set_error(
-            app,
-            Some(to.clone()),
-            format!("Update to {to} did not finish. Click to retry"),
-        );
     }
 }
 

@@ -54,7 +54,7 @@ function startServer(port) {
     const origin = req.headers.origin;
     if (origin && ALLOWED_ORIGINS.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Rocket-Source');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       res.setHeader('Vary', 'Origin');
     }
@@ -157,7 +157,7 @@ function startServer(port) {
 
       if (!name) {
         if (req.method === 'GET') return send(res, 200, vm.listVms());
-        if (req.method === 'POST') return send(res, 201, await vm.create(body, port));
+        if (req.method === 'POST') return send(res, 201, await vm.create(body, port, vm.startSource(req.headers['x-rocket-source'])));
       } else if (!action) {
         if (req.method === 'GET') return send(res, 200, vm.getVm(name));
         if (req.method === 'DELETE') {
@@ -165,7 +165,7 @@ function startServer(port) {
           return send(res, 200, await vm.removeVm(name));
         }
       } else if (req.method === 'POST') {
-        if (action === 'start') return send(res, 200, await vm.startVm(name));
+        if (action === 'start') return send(res, 200, await vm.startVm(name, vm.startSource(req.headers['x-rocket-source'])));
         if (action === 'stop') {
           await record.stopIfActive(name); // finalize the MP4 before the screen goes away
           return send(res, 200, await vm.stopVm(name));

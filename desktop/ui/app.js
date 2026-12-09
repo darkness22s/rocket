@@ -77,7 +77,7 @@
   async function api(method, path, body) {
     var response = await fetch(base + path, {
       method: method,
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, 'x-rocket-source': 'ui' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     var data = {};

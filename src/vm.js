@@ -10,6 +10,7 @@ const { spawn, spawnSync } = require('child_process');
 const P = require('./platform');
 const image = require('./image');
 const seed = require('./seed');
+const proc = require('./proc');
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -59,10 +60,41 @@ function isAlive(pid) {
     return e.code === 'EPERM';
   }
 }
-// A cloud box is running when it has a server. A local VM is running when its QEMU process is alive.
+
+// A VM is running only while its pid is alive AND it is still the qemu process recorded at launch
+// (see proc.js). Verdicts are cached per pid and start time, so a running VM is not re-checked on every
+// poll (on Windows the check starts PowerShell).
+const verifiedPids = new Map(); // "pid|startedAt" -> boolean
+function isLocalRunning(vm) {
+  if (!vm.pid || !isAlive(vm.pid)) {
+    for (const key of verifiedPids.keys()) if (key.startsWith(`${vm.pid}|`)) verifiedPids.delete(key);
+    return false;
+  }
+  // VMs launched before start times were recorded have no pidStartedAt: their pid cannot be verified, so it is trusted.
+  if (!vm.pidStartedAt) return true;
+  const key = `${vm.pid}|${vm.pidStartedAt}`;
+  if (!verifiedPids.has(key)) {
+    verifiedPids.set(key, proc.isRecordedQemu(proc.processInfo(vm.pid), vm.pidStartedAt));
+  }
+  return verifiedPids.get(key);
+}
+
+// A cloud box is running when it has a server. A local VM is running when its QEMU process is verified alive.
 function isRunning(vm) {
   if (vm.provider === 'hetzner') return Boolean(vm.remote && vm.remote.serverId);
-  return isAlive(vm.pid);
+  return isLocalRunning(vm);
+}
+
+// Who asked for a start, from the X-Rocket-Source header. Anything else, or no header, is recorded as "api".
+const START_SOURCES = ['ui', 'cli', 'api', 'restore'];
+function startSource(header) {
+  return START_SOURCES.includes(header) ? header : 'api';
+}
+
+// Saves who started the VM and appends the start to <dataDir>/starts.log.
+function recordStart(vm, by) {
+  vm.lastStart = { by, at: new Date().toISOString() };
+  fs.appendFileSync(path.join(P.dataDir(), 'starts.log'), `${JSON.stringify({ name: vm.name, ...vm.lastStart })}\n`);
 }
 
 // Where ssh goes. Local VMs: the host forward on 127.0.0.1. Cloud boxes: the public IP, with the host key pinned.
@@ -197,7 +229,7 @@ function qmp(port, command) {
 
 // ---------- commands ----------
 
-async function create({ name, profile = 'docker', provider = 'local', region, serverType, cpus, memoryMB, diskGB, start = true }, apiPort) {
+async function create({ name, profile = 'docker', provider = 'local', region, serverType, cpus, memoryMB, diskGB, start = true }, apiPort, by = 'api') {
   if (!validateName(name)) {
     throw new HttpError(400, 'name must be 2-31 chars: lowercase letters, digits, dashes; start with a letter');
   }
@@ -246,7 +278,7 @@ async function create({ name, profile = 'docker', provider = 'local', region, se
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;
   }
-  if (start) return startVm(name);
+  if (start) return startVm(name, by);
   return getVm(name);
 }
 
@@ -288,23 +320,23 @@ function serializeBoxStart(fn) {
   return run;
 }
 
-async function startVm(name) {
+async function startVm(name, by = 'api') {
   const v = mustGet(name);
   if (v.provider === 'hetzner') return require('./cloud').start(name);
-  if (v.kind !== 'box') return launchVm(name);
+  if (v.kind !== 'box') return launchVm(name, by);
   return serializeBoxStart(async () => {
     const vm = mustGet(name);
-    if (isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is already running`);
+    if (isRunning(vm)) throw new HttpError(409, `vm "${name}" is already running`);
     const running = listVms().filter((v) => v.kind === 'box' && v.running && v.name !== name);
     const err = boxCapacityError(running, vm.memoryMB, boxLimits());
     if (err) throw new HttpError(409, `cannot start box "${name}": ${err}`);
-    return launchVm(name);
+    return launchVm(name, by);
   });
 }
 
-async function launchVm(name) {
+async function launchVm(name, by = 'api') {
   const vm = mustGet(name);
-  if (isAlive(vm.pid)) throw new HttpError(409, `vm "${name}" is already running`);
+  if (isRunning(vm)) throw new HttpError(409, `vm "${name}" is already running`);
   const qemu = P.findExe(`qemu-system-${vm.arch}`);
   if (!qemu) throw new HttpError(500, `qemu-system-${vm.arch} not found; run \`rocket doctor\``);
 
@@ -327,7 +359,9 @@ async function launchVm(name) {
     await sleep(2000);
     if (child.pid && isAlive(child.pid)) {
       vm.pid = child.pid;
+      vm.pidStartedAt = proc.processInfo(child.pid)?.startedAt ?? null;
       vm.accel = accel;
+      recordStart(vm, by);
       writeVm(vm);
       // Guest migrations run in the background, after cloud-init. A failure is saved on the VM and retried next start.
       applyGuestMigrations(name).catch(() => {});
@@ -340,7 +374,7 @@ async function launchVm(name) {
 async function stopVm(name, timeoutMs = 60000) {
   const vm = mustGet(name);
   if (vm.provider === 'hetzner') return require('./cloud').hibernate(name);
-  if (!isAlive(vm.pid)) {
+  if (!isRunning(vm)) {
     vm.pid = null;
     writeVm(vm);
     return getVm(name);
@@ -351,8 +385,8 @@ async function stopVm(name, timeoutMs = 60000) {
     // guest not responding to QMP; fall through to kill
   }
   const end = Date.now() + timeoutMs;
-  while (isAlive(vm.pid) && Date.now() < end) await sleep(1000);
-  if (isAlive(vm.pid)) {
+  while (isRunning(vm) && Date.now() < end) await sleep(1000);
+  if (isRunning(vm)) {
     try { process.kill(vm.pid); } catch { /* already gone */ }
     await sleep(1000);
   }
@@ -365,7 +399,7 @@ async function removeVm(name) {
   const vm = mustGet(name);
   // A cloud box is deleted first. If that fails, the record stays, so the server is not left without a record.
   if (vm.provider === 'hetzner') await require('./cloud').remove(name);
-  else if (isAlive(vm.pid)) await stopVm(name, 30000);
+  else if (isRunning(vm)) await stopVm(name, 30000);
   fs.rmSync(vmDir(name), { recursive: true, force: true });
   return { removed: vm.name };
 }
@@ -449,6 +483,6 @@ async function applyGuestMigrations(name) {
 
 module.exports = {
   HttpError, validateName, readVm, writeVm, vmDir, listVms, getVm,
-  create, startVm, stopVm, removeVm, execIn, waitReady, qmp, sshArgs,
+  create, startVm, stopVm, removeVm, execIn, waitReady, qmp, sshArgs, isRunning, startSource,
   boxLimits, boxCapacityError, BOX_OVERHEAD_MB,
 };

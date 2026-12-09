@@ -11,7 +11,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "test": "node --test test/unit.test.js test/wsproxy.test.js test/ui.test.js",
+    "test": "node --test test/unit.test.js test/wsproxy.test.js test/ui.test.js test/autoboot.test.js",
     "smoke:linux": "bash scripts/ci-smoke.sh"
   },
   "repository": "github:darkness22s/vmctl",
