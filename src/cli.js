@@ -86,6 +86,7 @@ function api(method, route, body) {
         method,
         headers: {
           authorization: `Bearer ${token}`,
+          'x-rocket-source': 'cli',
           ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
         },
       },

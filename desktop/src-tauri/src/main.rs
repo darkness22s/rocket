@@ -112,12 +112,23 @@ fn start_daemon(state: &DaemonProc) -> Result<(), String> {
 
 // Minimal HTTP request to the daemon on loopback. Returns the response body on 200.
 pub(crate) fn http_request(method: &str, path: &str, token: &str) -> Result<String, String> {
+    http_request_from(method, path, token, None)
+}
+
+// Same as http_request. `source` is sent as X-Rocket-Source, so the daemon records who started a VM.
+pub(crate) fn http_request_from(
+    method: &str,
+    path: &str,
+    token: &str,
+    source: Option<&str>,
+) -> Result<String, String> {
     let mut s = TcpStream::connect_timeout(&addr(), Duration::from_secs(2))
         .map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(150))).ok();
+    let source_line = source.map(|src| format!("X-Rocket-Source: {src}\r\n")).unwrap_or_default();
     let req = format!(
-        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        method, path, PORT, token
+        "{} {} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n{}Content-Length: 0\r\nConnection: close\r\n\r\n",
+        method, path, PORT, token, source_line
     );
     s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
@@ -247,16 +258,21 @@ fn startup_status(state: State<StartupState>) -> String {
 }
 
 // On app exit: ask the daemon to stop its VMs and end, then force-kill it if it does not exit.
+// The shutdown request is sent to any running daemon with a token, even one this app did not start
+// (for example one left behind by a crash), so no VM outlives the app by accident.
 pub(crate) fn stop_daemon(app: &AppHandle) {
     let state = app.state::<DaemonProc>();
     let child = state.0.lock().ok().and_then(|mut slot| slot.take());
+
+    if let Some(token) = read_token() {
+        if daemon_up() {
+            let _ = http_request("POST", "/shutdown", &token);
+        }
+    }
+
     let Some(mut child) = child else {
         return;
     };
-
-    if let Some(token) = read_token() {
-        let _ = http_request("POST", "/shutdown", &token);
-    }
 
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(15) {
