@@ -637,18 +637,18 @@
     setInterval(refresh, 4000);
   }
 
-  // ---------- custom title bar ----------
+  // ---------- window controls ----------
   // The window has no native title bar, so the caption buttons call the Tauri window API.
   // Close uses the same close request as the native X, so the exit handler in main.rs still stops the daemon.
   function wireTitlebar() {
     var win = window.__TAURI__.window.getCurrentWindow();
-    var bar = $('titlebar');
+    var controls = document.querySelector('.tb-controls');
     var maxBtn = $('winMax');
 
     // The glyph and label follow the window state: a maximized window shows restore.
     function syncMax() {
       win.isMaximized().then(function (m) {
-        bar.classList.toggle('is-max', m);
+        controls.classList.toggle('is-max', m);
         maxBtn.setAttribute('aria-label', m ? 'Restore' : 'Maximize');
         maxBtn.title = m ? 'Restore' : 'Maximize';
       }, function () {});
@@ -659,6 +659,21 @@
     $('winClose').addEventListener('click', function () { win.close(); });
     win.onResized(syncMax).catch(function () {});
     syncMax();
+
+    // With no bar to grab, the header areas drag the window. Presses on controls are left alone.
+    var NO_DRAG = 'button, a, input, .ssh-pop';
+    ['.side-head', '.main-head'].forEach(function (sel) {
+      var area = document.querySelector(sel);
+      if (!area) return;
+      area.addEventListener('mousedown', function (e) {
+        if (e.button !== 0 || e.target.closest(NO_DRAG)) return;
+        win.startDragging().catch(function () {});
+      });
+      area.addEventListener('dblclick', function (e) {
+        if (e.target.closest(NO_DRAG)) return;
+        win.toggleMaximize().then(syncMax, syncMax);
+      });
+    });
   }
 
   wireTitlebar();
