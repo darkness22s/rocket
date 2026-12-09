@@ -107,3 +107,27 @@ jobs:
           name: vm-desktop-screenshots-and-logs
           path: artifacts/
           if-no-files-found: ignore
+
+  titlebar-static:
+    name: titlebar static check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/check-titlebar.mjs
+
+  titlebar-ui:
+    name: titlebar UI check (Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright Chromium (CI only, not saved to package.json)
+        run: |
+          npm install --no-save --no-package-lock playwright@1.47.2
+          npx playwright install --with-deps chromium
+      - run: node scripts/check-titlebar-ui.mjs

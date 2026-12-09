@@ -46,7 +46,6 @@
   }
   :root{
     color-scheme:light;
-    --tb-h:32px;
     --paper:#fffefc;
     --ink:#191917;
     --panel:#ffffff;
@@ -134,10 +133,10 @@
     flex-direction:column;
     -webkit-font-smoothing:antialiased;
   }
-  /* Launch splash: shown until the backend has the daemon and the machine list (app.js boot). Sits below the title bar. */
+  /* Launch splash: shown until the backend has the daemon and the machine list (app.js boot). Covers the whole window. */
   .splash{
     position:fixed;
-    top:var(--tb-h);
+    top:0;
     right:0;
     bottom:0;
     left:0;
@@ -154,6 +153,10 @@
   }
   body.booting .shell{
     visibility:hidden;
+  }
+  /* The caption buttons stay usable while the splash is up, so the app can be closed during startup. */
+  body.booting .tb-controls{
+    visibility:visible;
   }
   .splash-spin{
     width:22px;
@@ -180,39 +183,19 @@
     flex:1 1 auto;
     min-height:0;
   }
-  /* Custom title bar (the window has no native one: decorations is off in tauri.conf.json). */
-  .titlebar{
-    height:var(--tb-h);
-    flex:none;
+  /* Caption controls (the window has no native one: decorations is off in tauri.conf.json).
+     They float in the top-right corner of the window, with no strip behind them. */
+  .tb-controls{
+    position:absolute;
+    top:0;
+    right:0;
+    z-index:60;
+    height:32px;
     display:flex;
     align-items:stretch;
-    justify-content:space-between;
-    background:var(--side);
-    border-bottom:1px solid var(--line);
+    flex:none;
     user-select:none;
     -webkit-user-select:none;
-  }
-  /* Children are pass-through so a press on the logo or name starts the drag on the bar itself. */
-  .tb-brand{
-    display:flex;
-    align-items:center;
-    gap:8px;
-    padding-left:10px;
-    pointer-events:none;
-  }
-  .tb-brand img{
-    width:18px;
-    height:18px;
-  }
-  .tb-name{
-    font-size:12px;
-    font-weight:700;
-    letter-spacing:-.01em;
-  }
-  .tb-controls{
-    display:flex;
-    align-items:stretch;
-    flex:none;
   }
   /* Windows caption buttons: 46 x 32, 10px glyphs, hover tint, red close. */
   .tb-btn{
@@ -253,13 +236,13 @@
   html.dark .tb-btn:active{
     background:rgba(255,255,255,.14);
   }
-  .titlebar svg.ic-restore{
+  .tb-controls svg.ic-restore{
     display:none;
   }
-  .titlebar.is-max svg.ic-restore{
+  .tb-controls.is-max svg.ic-restore{
     display:block;
   }
-  .titlebar.is-max svg.ic-max{
+  .tb-controls.is-max svg.ic-max{
     display:none;
   }
   .side{
@@ -534,6 +517,7 @@
     align-items:center;
     gap:12px;
     margin-bottom:16px;
+    padding-right:150px; /* keeps ssh / Stop / Remove clear of the caption controls */
   }
   .main-title{
     font-size:19px;
@@ -1052,25 +1036,6 @@ html.dark .scr-dead p.err { color: #f87171; }
 }
 </style>
 <body class="booting">
-<div class="titlebar" id="titlebar" data-tauri-drag-region>
-  <div class="tb-brand" aria-hidden="true">
-    <img class="logo-light" src="logo.svg" alt="">
-    <img class="logo-dark" src="logo-dark.svg" alt="">
-    <span class="tb-name">Rocket</span>
-  </div>
-  <div class="tb-controls">
-    <button class="tb-btn" id="winMin" type="button" aria-label="Minimize" title="Minimize">
-      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg>
-    </button>
-    <button class="tb-btn" id="winMax" type="button" aria-label="Maximize" title="Maximize">
-      <svg class="ic-max" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg>
-      <svg class="ic-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 0.5h7v7"/><rect x="0.5" y="2.5" width="7" height="7"/></svg>
-    </button>
-    <button class="tb-btn tb-close" id="winClose" type="button" aria-label="Close" title="Close">
-      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"/></svg>
-    </button>
-  </div>
-</div>
 <div class="splash" role="status">
   <div class="splash-spin" aria-hidden="true"></div>
   <p class="splash-text">Starting Rocket</p>
@@ -1110,6 +1075,18 @@ html.dark .scr-dead p.err { color: #f87171; }
   </aside>
 
   <main class="main">
+    <div class="tb-controls" id="tbControls">
+      <button class="tb-btn" id="winMin" type="button" aria-label="Minimize" title="Minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5.5h10"/></svg>
+      </button>
+      <button class="tb-btn" id="winMax" type="button" aria-label="Maximize" title="Maximize">
+        <svg class="ic-max" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9"/></svg>
+        <svg class="ic-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 0.5h7v7"/><rect x="0.5" y="2.5" width="7" height="7"/></svg>
+      </button>
+      <button class="tb-btn tb-close" id="winClose" type="button" aria-label="Close" title="Close">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10"/></svg>
+      </button>
+    </div>
     <div class="main-view">
     <header class="main-head">
       <button class="ssh-btn back-btn" id="backBtn" type="button" aria-label="Back to the machine list">&larr; Machines</button>
