@@ -128,3 +128,34 @@ jobs:
           npm install --no-save --no-package-lock playwright@1.47.2
           npx playwright install --with-deps chromium
       - run: node scripts/check-titlebar-ui.mjs
+
+  wallpaper:
+    name: wallpaper render (resvg, CI only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the render dependency (not saved to a lockfile)
+        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Render assets/wallpaper/wallpaper.svg
+        run: node scripts/render-wallpaper.js
+      - name: PNG size guard (the PNG travels base64 inside a migration command, so keep it small)
+        run: |
+          size=$(stat -c %s assets/wallpaper/wallpaper.png)
+          echo "wallpaper.png: $size bytes"
+          [ "$size" -lt 60000 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wallpaper-render
+          path: |
+            assets/wallpaper/wallpaper.png
+            src/wallpaper.js
+      - name: Committed files are the render
+        run: |
+          for f in assets/wallpaper/wallpaper.png src/wallpaper.js; do
+            git ls-files --error-unmatch "$f" >/dev/null || { echo "::error::$f is not committed"; exit 1; }
+          done
+          git diff --exit-code -- assets/wallpaper/wallpaper.png src/wallpaper.js

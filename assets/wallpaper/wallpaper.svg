@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <rect width="1920" height="1080" fill="#0A0A0A"/>
+  <!-- Logo: logo-dark.svg paths, scaled to about 340 px tall, visually centred on the wordmark -->
+  <g transform="translate(197 276) scale(0.96)">
+    <path fill="#FFFFFF" d="M243.4 83.5 A16 16 0 0 1 268.6 83.5 A240 240 0 0 1 317.66 198.32 A12 12 0 0 1 305.78 212 L206.22 212 A12 12 0 0 1 194.34 198.32 A240 240 0 0 1 243.4 83.5 Z"/>
+    <path fill="#FFFFFF" d="M256 240 L308 240 A12 12 0 0 1 320 252 L320 283.03 A12 12 0 0 0 323.51 291.51 L398.14 366.14 A20 20 0 0 1 404 380.28 L404 402.95 A20 20 0 0 1 374.72 420.66 L331.75 398.15 A12 12 0 0 0 315.92 402.55 A28 28 0 0 1 292 416 L256 416 L220 416 A28 28 0 0 1 196.08 402.55 A12 12 0 0 0 180.25 398.15 L137.28 420.66 A20 20 0 0 1 108 402.95 L108 380.28 A20 20 0 0 1 113.86 366.14 L188.49 291.51 A12 12 0 0 0 192 283.03 L192 252 A12 12 0 0 1 204 240 L256 240 Z"/>
+  </g>
+  <!-- Wordmark "Rocket": monoline letterforms drawn as <path> strokes (36 px), no font. Baseline y=640. -->
+  <g transform="translate(657 0)" fill="none" stroke="#FFFFFF" stroke-width="36" stroke-linecap="round" stroke-linejoin="round">
+    <!-- R -->
+    <path d="M18 622V428"/>
+    <path d="M18 428H82A48 48 0 0 1 82 524H18"/>
+    <path d="M82 524L136 622"/>
+    <!-- o -->
+    <path d="M198 565A57 57 0 1 0 312 565A57 57 0 1 0 198 565Z"/>
+    <!-- c -->
+    <path d="M471 525A57 57 0 1 0 471 605"/>
+    <!-- k -->
+    <path d="M534 428V622"/>
+    <path d="M642 508L534 575"/>
+    <path d="M574 550L646 622"/>
+    <!-- e -->
+    <path d="M708 565H822A57 57 0 1 0 805 605"/>
+    <!-- t -->
+    <path d="M884 440V600Q884 622 906 622H944"/>
+    <path d="M862 508H942"/>
+  </g>
+</svg>

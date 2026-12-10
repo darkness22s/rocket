@@ -75,7 +75,7 @@ rocket exec b1 -- uname -a
 rocket stop b1 && rocket rm b1
 ```
 
-- `box` is an Alpine guest with sshd, sudo, a small X session (openbox, tint2 taskbar, xterm, desktop icons) and Chromium. The app shows its screen as Live screen. Use `docker` when you need Docker, `desktop` for CUA Driver GUI control.
+- `box` is an Alpine guest with sshd, sudo, a small X session (openbox, tint2 taskbar, xterm, the Rocket wallpaper) and Chromium. The app shows its screen as Live screen. Use `docker` when you need Docker, `desktop` for CUA Driver GUI control.
 - A host runs at most 10 running boxes (`VMCTL_BOX_MAX`). A start is refused if the running boxes plus the new one would exceed the
   memory budget (`VMCTL_BOX_BUDGET_MB`, default 80% of host RAM). Each box counts its RAM plus 64 MB of overhead.
 - Boot is still a full VM boot plus first-boot apk install. The GUI and Chromium add a few hundred MB to that install, so `wait` takes minutes on the first boot, not seconds.
