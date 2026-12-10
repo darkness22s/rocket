@@ -465,9 +465,11 @@ async function applyGuestMigrations(name) {
   const pending = seed.pendingMigrations(start.profile, start.guestVersion);
   if (!pending.length) return;
   await waitReady(name, 900);
+  // The script reads the login user from $1 (see migration1Script in seed.js). The user comes from the profile, not the VM record.
+  const user = seed.PROFILES[start.profile].user;
   for (const m of pending) {
     const script = Buffer.from(m.script).toString('base64');
-    const r = await execIn(name, `echo ${script} | base64 -d | sudo sh`, 600);
+    const r = await execIn(name, `echo ${script} | base64 -d | sudo sh -s -- ${user}`, 600);
     const vm = readVm(name);
     if (!vm) return;
     if (r.exitCode !== 0) {
