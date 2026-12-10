@@ -139,7 +139,8 @@
 
   .alert { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 20px; padding: 9px 12px; border-radius: 8px; font-size: 13px; background: var(--fail-bg); color: var(--fail); }
   .alert.warn { background: var(--busy-bg); color: var(--busy); }
-  .alert span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* A long error scrolls inside the alert, so the top region keeps its height (see .detail-top). */
+  .alert span { flex: 1; min-width: 0; max-height: 96px; overflow-y: auto; overflow-wrap: anywhere; }
   .alert button { font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 5px; color: inherit; }
   .alert button:hover { background: var(--hover); }
 
@@ -159,7 +160,8 @@
   /* The detail area scrolls. Its top part (header, alert, screen and session) is one viewport tall, and the
      Resources charts sit below it, reached by scrolling. Below 1100 px the top part grows with its content. */
   .detail { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
-  .detail-top { flex: none; height: 100%; min-height: 560px; display: flex; flex-direction: column; }
+  /* min-height covers header (~100 px) + alert (at most ~114 px) + body minimum (400 px), so nothing spills into Resources. */
+  .detail-top { flex: none; height: 100%; min-height: 640px; display: flex; flex-direction: column; }
   .detail-head { flex: none; padding: 40px 20px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 4px; align-items: center; }
   .back-btn { display: none; grid-column: 1 / -1; justify-self: start; margin-left: -8px; }
   .ident { display: flex; align-items: center; gap: 10px; min-width: 0; }
