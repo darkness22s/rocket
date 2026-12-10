@@ -8,7 +8,10 @@
 const POLL_MS = 2000;
 const HISTORY = 120;           // 4 minutes at 2 s
 const H = 96;                  // svg height in px (matches .rc-svg in index.html)
-const PAD = { left: 44, right: 72, top: 8, bottom: 6 }; // room for y ticks (left) and direct end labels (right)
+// Left: its own column for the y-axis tick labels (the longest, "100.0 MB/s", is about 60 px at 11 px type).
+// Right: a column for the direct end labels ("R 999 KB/s" is about 70 px), so they stay inside the card.
+const PAD = { left: 64, right: 88, top: 8, bottom: 6 };
+const LABEL_GAP = 13;          // minimum vertical distance between two end labels (one text line is 11 px)
 
 const $ = (id) => document.getElementById(id);
 const root = $('charts');
@@ -71,8 +74,10 @@ function drawChart(entry, series, max, fmtTick) {
   const plotH = H - PAD.top - PAD.bottom;
   const base = PAD.top + plotH;
   const n = samples.length;
-  // Newest sample sits at the right edge; the line grows in from the right.
-  const xAt = (i) => PAD.left + ((HISTORY - n + i) * plotW) / (HISTORY - 1);
+  // The samples always span the full plot width: the newest sits at the right edge and the oldest at the
+  // left, so a young series is stretched across the card instead of bunched at the right.
+  const span = Math.max(1, n - 1);
+  const xAt = (i) => PAD.left + plotW - ((n - 1 - i) * plotW) / span;
   const yAt = (v) => PAD.top + plotH * (1 - Math.min(v, max) / max);
 
   const out = [];
@@ -112,7 +117,7 @@ function drawChart(entry, series, max, fmtTick) {
     if (lastRun) {
       const [lx, ly] = lastRun[lastRun.length - 1];
       out.push('<circle class="rc-dot" cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="4"/>');
-      if (s.label) labels.push({ text: s.label, y: ly });
+      if (s.label) labels.push({ text: s.label, y: ly, color: s.color });
     }
     if (hoverIdx != null && s.vals[hoverIdx] != null && hoverIdx < n) {
       out.push('<circle class="rc-dot" cx="' + xAt(hoverIdx).toFixed(1) + '" cy="' + yAt(s.vals[hoverIdx]).toFixed(1) + '" r="3.5"/>');
@@ -120,14 +125,22 @@ function drawChart(entry, series, max, fmtTick) {
     out.push('</g>');
   }
 
-  // Direct end labels. Close labels are pushed apart so they stay readable, and kept inside the svg.
+  // Direct end labels, in the right column. A label sits level with its line's end, but never closer than
+  // LABEL_GAP to the one above it, so labels near the baseline stack (one per line) instead of overlapping.
+  // If the stack runs past the bottom, it is lifted back so every label stays inside the svg.
   labels.sort((a, b) => a.y - b.y);
-  for (let k = 0; k < labels.length; k++) {
-    labels[k].y = Math.max(PAD.top + 6, Math.min(H - 4, labels[k].y));
-    if (k && labels[k].y - labels[k - 1].y < 12) labels[k].y = labels[k - 1].y + 12;
+  const lo = PAD.top + 6;
+  const hi = H - 4;
+  labels.forEach((l, k) => {
+    l.y = Math.max(lo, Math.min(hi, l.y), k ? labels[k - 1].y + LABEL_GAP : lo);
+  });
+  const last = labels.length - 1;
+  if (last >= 0 && labels[last].y > hi) {
+    labels[last].y = hi;
+    for (let k = last - 1; k >= 0; k--) labels[k].y = Math.min(labels[k].y, labels[k + 1].y - LABEL_GAP);
   }
   for (const l of labels) {
-    out.push('<text class="rc-end" x="' + (PAD.left + plotW + 8) + '" y="' + (l.y + 3).toFixed(1) + '">' + l.text + '</text>');
+    out.push('<text class="rc-end" style="--c: ' + l.color + '" x="' + (PAD.left + plotW + 8) + '" y="' + (l.y + 3).toFixed(1) + '">' + l.text + '</text>');
   }
   const markup = out.join('');
   if (entry.markup !== markup) {
@@ -257,9 +270,10 @@ function onPointerMove(e) {
   const n = samples.length;
   if (!n) return;
   const rect = e.currentTarget.getBoundingClientRect();
+  // Inverse of xAt in drawChart: the newest sample is at the right edge of the plot.
   const plotW = Math.max(20, Math.round(rect.width) - PAD.left - PAD.right);
-  const px = e.clientX - rect.left - PAD.left;
-  const slot = Math.round((px * (HISTORY - 1)) / plotW) - (HISTORY - n);
+  const dx = e.clientX - rect.left - (PAD.left + plotW);
+  const slot = (n - 1) + Math.round((dx * Math.max(1, n - 1)) / plotW);
   hoverIdx = Math.max(0, Math.min(n - 1, slot));
   drawAll();
 }
