@@ -13,6 +13,7 @@
 //             Access as user "ubuntu". Needs nested KVM on the host (Linux x86_64 only).
 
 const look = require('./look');
+const { WALLPAPER_PNG_BASE64 } = require('./wallpaper');
 
 const ALPINE_COMMON = ['openssh', 'sudo', 'docker', 'docker-cli-compose', 'git', 'curl', 'bash'];
 
@@ -446,7 +447,7 @@ function tint2Rc(profile) {
 
 // Migration 1 steps. Each step takes the profile and returns shell text that runs after the header in
 // migration1Script (which sets U, the login user, and H, its home). Other steps are appended to this list.
-const MIGRATION_1_STEPS = [tint2Step];
+const MIGRATION_1_STEPS = [tint2Step, lookStep];
 
 function migration1Script(profile) {
   return [
@@ -490,6 +491,55 @@ function tint2Step(profile) {
     'fi',
     'pkill -USR1 tint2 || true',
     '',
+  ].join('\n');
+}
+
+// Look step (part A): the wallpaper, the flat icons, the pcmanfm desktop config, the taskbar launcher files
+// that point at the icons, and removal of the ~/Desktop launcher copies. Each file is checked with
+// sha256sum first, so a re-run changes nothing. The live wallpaper apply is best effort: pcmanfm reads
+// its config when it starts anyway.
+function lookStep(profile) {
+  const box = profile === 'box';
+  const appsDir = box ? '/usr/share/applications' : '/usr/local/share/applications';
+  const launchers = box
+    ? [['vmctl-terminal', BOX_TERMINAL_DESKTOP], ['vmctl-browser', BOX_BROWSER_DESKTOP]]
+    : [['vmctl-browser', DESKTOP_BROWSER], ['vmctl-terminal', DESKTOP_TERMINAL],
+      ['vmctl-files', DESKTOP_FILES], ['vmctl-apps', DESKTOP_APPS]];
+  const dbus = box ? '' : 'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/vmctl/bus ';
+  const out = ['', '# Look: wallpaper, flat icons, pcmanfm config, launcher files, ~/Desktop cleanup'];
+  out.push(installPngSh(look.WALLPAPER_PATH));
+  for (const [name, svg] of Object.entries(look.ICON_SVGS)) out.push(installFileSh(look.iconPath(name), svg));
+  out.push('install -d -o "$U" -g "$U" "$H/.config" "$H/.config/pcmanfm" "$H/.config/pcmanfm/default"');
+  out.push(installFileSh('$H/.config/pcmanfm/default/desktop-items-0.conf', PCMANFM_DESKTOP, { owner: true }));
+  for (const [name, content] of launchers) out.push(installFileSh(`${appsDir}/${name}.desktop`, content));
+  for (const f of look.DESKTOP_LAUNCHER_FILES) out.push(`rm -f "$H/Desktop/${f}"`);
+  out.push(`sudo -u "$U" env ${dbus}DISPLAY=:0 pcmanfm --set-wallpaper=${look.WALLPAPER_PATH} --wallpaper-mode=fit >/dev/null 2>&1 || echo "wallpaper: live apply skipped (no session)"`);
+  return out.join('\n');
+}
+
+// Shell that installs one text file, unless sha256sum says it already matches. Writes the whole file, never appends.
+function installFileSh(target, content, { mode = '0644', owner = false } = {}) {
+  const own = owner ? ' -o "$U" -g "$U"' : '';
+  return [
+    'N=$(mktemp)',
+    "cat > \"$N\" <<'VMCTL_FILE'",
+    content.replace(/\n$/, ''),
+    'VMCTL_FILE',
+    `if echo "${sha256(content)}  ${target}" | sha256sum -c >/dev/null 2>&1; then echo "${target}: already current"; `
+      + `else install -D${own} -m ${mode} "$N" "${target}" && echo "${target}: installed"; fi`,
+    'rm -f "$N"',
+  ].join('\n');
+}
+
+// The wallpaper is binary, so it travels as base64 and is decoded into a temporary file first.
+function installPngSh(target) {
+  const png = Buffer.from(WALLPAPER_PNG_BASE64, 'base64');
+  return [
+    'N=$(mktemp)',
+    `printf '%s' '${WALLPAPER_PNG_BASE64}' | base64 -d > "$N"`,
+    `if echo "${sha256(png)}  ${target}" | sha256sum -c >/dev/null 2>&1; then echo "${target}: already current"; `
+      + `else install -D -m 0644 "$N" "${target}" && echo "${target}: installed"; fi`,
+    'rm -f "$N"',
   ].join('\n');
 }
 
