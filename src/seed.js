@@ -77,16 +77,30 @@ function hasScreen(profile) {
 // already exists. Put the same change in a migration instead: an idempotent shell script that runs once
 // per VM with sudo (see applyGuestMigrations in vm.js). `version` only goes up. A new VM is created with
 // every migration already marked as applied, because its cloud-init already contains the change.
+// The script runs as `sh -s -- <user>`, so $1 is the VM's login user (ubuntu on desktop, alpine on box).
+// `script` is a function of the profile that returns the script text. Its steps must be idempotent:
+// they write whole files with `install` and skip a file whose sha256 already matches.
+const MIGRATIONS = [
+  { version: 1, profiles: ['desktop', 'box'], script: migration1Script },
+];
+
 function migrationsFor(profile) {
-  return (PROFILES[profile] && PROFILES[profile].migrations) || [];
+  return MIGRATIONS.filter((m) => m.profiles.includes(profile));
 }
 function latestGuestVersion(profile) {
   return migrationsFor(profile).reduce((max, m) => Math.max(max, m.version), 0);
 }
+// Migrations this guest has not had yet, with `script` resolved to the text for this profile.
+// A missing guestVersion counts as 0.
 function pendingMigrations(profile, guestVersion) {
   return migrationsFor(profile)
     .filter((m) => m.version > (guestVersion || 0))
-    .sort((a, b) => a.version - b.version);
+    .sort((a, b) => a.version - b.version)
+    .map((m) => ({ version: m.version, script: m.script(profile) }));
+}
+
+function sha256(text) {
+  return require('crypto').createHash('sha256').update(text).digest('hex');
 }
 
 const ALPINE_USER = PROFILES.docker.user;
@@ -301,59 +315,6 @@ const BOX_BROWSER = [
   '',
 ].join('\n');
 
-// Taskbar: a launcher with the terminal and browser, the task list, the system tray and a clock.
-const BOX_TINT2RC = [
-  '# vmctl taskbar (tint2)',
-  '# Background 1: panel and launcher',
-  'rounded = 0',
-  'border_width = 0',
-  'background_color = #1e1e1e 100',
-  'border_color = #000000 100',
-  '',
-  '# Background 2: task buttons',
-  'rounded = 0',
-  'border_width = 0',
-  'background_color = #3a3a3a 100',
-  'border_color = #000000 100',
-  '',
-  'panel_monitor = all',
-  'panel_position = bottom center horizontal',
-  'panel_size = 100% 36',
-  'panel_margin = 0 0',
-  'panel_padding = 6 2 6',
-  'panel_background_id = 1',
-  'wm_menu = 1',
-  'panel_items = LTSC',
-  '',
-  'launcher_padding = 4 2 4',
-  'launcher_background_id = 0',
-  'launcher_icon_size = 24',
-  'launcher_item_app = /usr/share/applications/vmctl-terminal.desktop',
-  'launcher_item_app = /usr/share/applications/vmctl-browser.desktop',
-  '',
-  'taskbar_mode = single_desktop',
-  'taskbar_padding = 4 2 4',
-  'taskbar_background_id = 0',
-  'task_background_id = 2',
-  'task_icon = 1',
-  'task_text = 1',
-  'task_maximum_size = 180 35',
-  'task_centered = 1',
-  'task_font = sans 9',
-  'task_font_color = #dddddd 100',
-  '',
-  'systray = 1',
-  'systray_padding = 4 2 4',
-  'systray_background_id = 0',
-  '',
-  'time1_format = %H:%M',
-  'time1_font = sans 9',
-  'clock_font_color = #dddddd 100',
-  'clock_padding = 6 0',
-  'clock_background_id = 0',
-  '',
-].join('\n');
-
 const BOX_TERMINAL_DESKTOP = [
   '[Desktop Entry]',
   'Type=Application',
@@ -384,84 +345,151 @@ curl -fsSL https://cua.ai/driver/install.sh | sudo -u ubuntu -H bash -s -- --no-
 sudo -u ubuntu -H /home/ubuntu/.local/bin/cua-driver telemetry disable || true
 `;
 
-// Taskbar: tint2 at the bottom with app launchers, one button per running window, tray and clock.
-const TINT2_RC = `# vmctl taskbar (tint2)
-# Background definitions, numbered in order: 1 panel, 2 task, 3 active task, 4 iconified task, 5 clock
-rounded = 0
-border_width = 0
-background_color = #1f2430 100
-border_color = #1f2430 100
+// Taskbar look: tint2 at the bottom with app launchers, one button per running window, tray and clock.
+// Shared by desktop and box. The launchers differ: desktop has the full set in /usr/local/share, box has two.
+const TINT2_LAUNCHERS = {
+  desktop: [
+    '/usr/local/share/applications/vmctl-apps.desktop',
+    '/usr/local/share/applications/vmctl-browser.desktop',
+    '/usr/local/share/applications/vmctl-terminal.desktop',
+    '/usr/local/share/applications/vmctl-files.desktop',
+  ],
+  box: [
+    '/usr/share/applications/vmctl-terminal.desktop',
+    '/usr/share/applications/vmctl-browser.desktop',
+  ],
+};
 
-rounded = 4
-border_width = 0
-background_color = #2d3445 100
-border_color = #2d3445 100
+// Background definitions are numbered in order: 1 panel, 2 task, 3 active task, 4 iconified task, 5 clock.
+// Colours and sizes follow DESIGN.md (Rocket VM look). Returns the file with a trailing newline.
+function tint2Rc(profile) {
+  return [
+    '# vmctl taskbar (tint2)',
+    '# Background definitions, numbered in order: 1 panel, 2 task, 3 active task, 4 iconified task, 5 clock',
+    'rounded = 0',
+    'border_width = 0',
+    'background_color = #0A0A0A 100',
+    'border_color = #0A0A0A 100',
+    '',
+    'rounded = 8',
+    'border_width = 0',
+    'background_color = #171717 100',
+    'border_color = #171717 100',
+    '',
+    'rounded = 8',
+    'border_width = 0',
+    'background_color = #262626 100',
+    'border_color = #262626 100',
+    '',
+    'rounded = 8',
+    'border_width = 1',
+    'background_color = #0A0A0A 100',
+    'border_color = #262626 100',
+    '',
+    'rounded = 0',
+    'border_width = 0',
+    'background_color = #0A0A0A 0',
+    'border_color = #0A0A0A 0',
+    '',
+    '# Panel',
+    'panel_monitor = all',
+    'panel_position = bottom center horizontal',
+    'panel_size = 100% 44',
+    'panel_margin = 0 0',
+    'panel_padding = 6 2 6',
+    'panel_background_id = 1',
+    'panel_dock = 0',
+    'panel_layer = normal',
+    'panel_items = LTSC',
+    'wm_menu = 1',
+    '',
+    '# Launchers (.desktop files)',
+    'launcher_padding = 8 4 8',
+    'launcher_background_id = 0',
+    'launcher_icon_size = 28',
+    ...TINT2_LAUNCHERS[profile].map((p) => `launcher_item_app = ${p}`),
+    '',
+    '# Taskbar: running windows',
+    'taskbar_mode = single_desktop',
+    'taskbar_padding = 4 2 4',
+    'taskbar_background_id = 0',
+    'task_icon = 1',
+    'task_text = 1',
+    'task_centered = 1',
+    'task_maximum_size = 200 44',
+    'task_padding = 8 4 8',
+    'task_background_id = 2',
+    'task_active_background_id = 3',
+    'task_iconified_background_id = 4',
+    'task_font = Sans 9',
+    'task_font_color = #FFFFFF 100',
+    'task_active_font_color = #FFFFFF 100',
+    'task_iconified_font_color = #A3A3A3 100',
+    '',
+    '# Tray and clock',
+    'systray = 1',
+    'systray_padding = 4 2 4',
+    'systray_background_id = 0',
+    'systray_icon_size = 22',
+    'time1_format = %H:%M',
+    'time2_format = %a %d %b',
+    'time1_font = Sans 10',
+    'time2_font = Sans 8',
+    'clock_font_color = #FFFFFF 100',
+    'clock_padding = 8 0',
+    'clock_background_id = 5',
+    '',
+  ].join('\n');
+}
 
-rounded = 4
-border_width = 0
-background_color = #3e4a63 100
-border_color = #3e4a63 100
+// Migration 1 steps. Each step takes the profile and returns shell text that runs after the header in
+// migration1Script (which sets U, the login user, and H, its home). Other steps are appended to this list.
+const MIGRATION_1_STEPS = [tint2Step];
 
-rounded = 4
-border_width = 1
-background_color = #1f2430 100
-border_color = #3e4a63 100
+function migration1Script(profile) {
+  return [
+    '#!/bin/sh',
+    '# Rocket VM look, migration 1. Run once per VM as root: sh -s -- <login user>. Safe to run again.',
+    'set -eu',
+    'U="${1:?usage: sh -s -- <login user>}"',
+    'H="/home/$U"',
+    ...MIGRATION_1_STEPS.map((step) => step(profile)),
+    '',
+  ].join('\n');
+}
 
-rounded = 0
-border_width = 0
-background_color = #1f2430 0
-border_color = #1f2430 0
-
-# Panel
-panel_monitor = all
-panel_position = bottom center horizontal
-panel_size = 100% 36
-panel_margin = 0 0
-panel_padding = 6 2 6
-panel_background_id = 1
-panel_dock = 0
-panel_layer = normal
-panel_items = LTSC
-
-# Launchers (.desktop files)
-launcher_padding = 6 3 4
-launcher_background_id = 0
-launcher_icon_size = 24
-launcher_item_app = /usr/local/share/applications/vmctl-apps.desktop
-launcher_item_app = /usr/local/share/applications/vmctl-browser.desktop
-launcher_item_app = /usr/local/share/applications/vmctl-terminal.desktop
-launcher_item_app = /usr/local/share/applications/vmctl-files.desktop
-
-# Taskbar: running windows
-taskbar_mode = single_desktop
-taskbar_padding = 4 2 4
-taskbar_background_id = 0
-task_icon = 1
-task_text = 1
-task_centered = 1
-task_maximum_size = 200 36
-task_padding = 6 2 6
-task_background_id = 2
-task_active_background_id = 3
-task_iconified_background_id = 4
-task_font = Sans 9
-task_font_color = #d8dee9 100
-task_active_font_color = #ffffff 100
-task_iconified_font_color = #7b8496 100
-
-# Tray and clock
-systray = 1
-systray_padding = 4 2 4
-systray_background_id = 0
-systray_icon_size = 22
-time1_format = %H:%M
-time2_format = %a %d %b
-time1_font = Sans 10
-time2_font = Sans 8
-clock_font_color = #d8dee9 100
-clock_padding = 8 0
-clock_background_id = 5
-`;
+// Taskbar step: writes the whole tint2rc. A file that differs from the new one is first copied to
+// tint2rc.bak-<time> (the user may have edited it), then replaced. A file that already matches is left alone.
+// The content is checked with sha256sum after it is staged and again before it is installed.
+// tint2 reloads its config on SIGUSR1, so the new look shows without a restart.
+function tint2Step(profile) {
+  const rc = tint2Rc(profile);
+  const sum = sha256(rc);
+  return [
+    '',
+    '# Taskbar: tint2rc',
+    'N=$(mktemp)',
+    'trap \'rm -f "$N"\' EXIT',
+    "cat > \"$N\" <<'VMCTL_TINT2RC'",
+    rc.replace(/\n$/, ''),
+    'VMCTL_TINT2RC',
+    `echo "${sum}  $N" | sha256sum -c >/dev/null`,
+    'T="$H/.config/tint2/tint2rc"',
+    // install -d applies -o/-g only to the last argument, so pass every directory explicitly.
+    'install -d -o "$U" -g "$U" "$H/.config" "$H/.config/tint2"',
+    `if echo "${sum}  $T" | sha256sum -c >/dev/null 2>&1; then`,
+    '  echo "tint2rc: already current"',
+    'else',
+    '  if [ -f "$T" ]; then',
+    '    cp -p "$T" "$T.bak-$(date +%Y%m%d%H%M%S)"',
+    '    echo "tint2rc: backed up the existing file"',
+    '  fi',
+    '  install -o "$U" -g "$U" -m 0644 "$N" "$T"',
+    'fi',
+    'pkill -USR1 tint2 || true',
+    '',
+  ].join('\n');
+}
 
 // Application menu. Right-click the desktop, or click the Applications launcher on the taskbar.
 const OPENBOX_MENU = `<?xml version="1.0" encoding="UTF-8"?>
@@ -636,7 +664,7 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     '  - path: /etc/vmctl/desktop/tint2rc',
     '    permissions: "0644"',
     '    content: |',
-    block(TINT2_RC, '      '),
+    block(tint2Rc('desktop'), '      '),
     '  - path: /etc/vmctl/desktop/openbox-menu.xml',
     '    permissions: "0644"',
     '    content: |',
@@ -732,7 +760,7 @@ function boxUserData({ name, sshPublicKey, vncPassword }) {
     '  - path: /home/alpine/.config/tint2/tint2rc',
     '    permissions: "0644"',
     '    content: |',
-    block(BOX_TINT2RC, '      '),
+    block(tint2Rc('box'), '      '),
     '  - path: /usr/share/applications/vmctl-terminal.desktop',
     '    permissions: "0644"',
     '    content: |',
@@ -822,4 +850,4 @@ function userData(vm) {
   return profile.base === 'ubuntu' ? ubuntuUserData(vm) : alpineUserData(vm);
 }
 
-module.exports = { PROFILES, userData, hetznerUserData, hasScreen, latestGuestVersion, pendingMigrations };
+module.exports = { PROFILES, userData, hetznerUserData, hasScreen, latestGuestVersion, pendingMigrations, tint2Rc, sha256 };

@@ -250,3 +250,70 @@ test('cloud: only the docker profile is accepted on Hetzner for now (refused bef
   const cloud = require('../src/cloud');
   await assert.rejects(cloud.create({ name: 'c1', profile: 'box' }), (e) => e.status === 400);
 });
+
+test('taskbar look: 44 px panel, Rocket colours and icon sizes on desktop and box', () => {
+  const { tint2Rc } = require('../src/seed');
+  for (const profile of ['desktop', 'box']) {
+    const rc = tint2Rc(profile);
+    assert.ok(rc.includes('panel_size = 100% 44\n'), profile);
+    assert.ok(rc.includes('background_color = #0A0A0A 100\n'), profile);
+    assert.ok(rc.includes('background_color = #171717 100\n'), profile);
+    assert.ok(rc.includes('background_color = #262626 100\n'), profile);
+    assert.ok(rc.includes('launcher_icon_size = 28\n'), profile);
+    assert.ok(rc.includes('launcher_padding = 8 4 8\n'), profile);
+    assert.ok(rc.includes('task_padding = 8 4 8\n'), profile);
+    assert.ok(rc.includes('task_font_color = #FFFFFF 100\n'), profile);
+    assert.ok(rc.includes('task_iconified_font_color = #A3A3A3 100\n'), profile);
+    for (const old of ['#1f2430', '#1e1e1e', '#2d3445', 'panel_size = 100% 36', 'launcher_icon_size = 24']) {
+      assert.ok(!rc.includes(old), `${profile} still has ${old}`);
+    }
+  }
+  assert.ok(tint2Rc('desktop').includes('launcher_item_app = /usr/local/share/applications/vmctl-files.desktop\n'));
+  assert.ok(tint2Rc('box').includes('launcher_item_app = /usr/share/applications/vmctl-browser.desktop\n'));
+  assert.ok(!tint2Rc('box').includes('vmctl-files'));
+});
+
+test('cloud-init writes the same taskbar file the migration does', () => {
+  const { tint2Rc } = require('../src/seed');
+  const indent = (text) => text.split('\n').map((l) => (l ? `      ${l}` : '')).join('\n');
+  const desk = userData({ name: 'desk', profile: 'desktop', sshPublicKey: 'k' });
+  const box = userData({ name: 'b1', profile: 'box', sshPublicKey: 'k', vncPassword: 'p' });
+  assert.ok(desk.includes(indent(tint2Rc('desktop'))));
+  assert.ok(box.includes(indent(tint2Rc('box'))));
+});
+
+test('migration 1: runs once for desktop and box, a missing guestVersion counts as 0', () => {
+  const { pendingMigrations, latestGuestVersion } = require('../src/seed');
+  assert.equal(latestGuestVersion('desktop'), 1);
+  assert.equal(latestGuestVersion('box'), 1);
+  assert.equal(latestGuestVersion('docker'), 0);
+  assert.deepEqual(pendingMigrations('desktop', undefined).map((m) => m.version), [1]);
+  assert.deepEqual(pendingMigrations('box', 0).map((m) => m.version), [1]);
+  assert.deepEqual(pendingMigrations('desktop', 1), []);
+  assert.deepEqual(pendingMigrations('docker', undefined), []);
+});
+
+test('migration 1 script: whole-file install with a sha256 check, a backup, and a tint2 reload; user comes from $1', () => {
+  const { pendingMigrations, tint2Rc, sha256 } = require('../src/seed');
+  // The rc is the heredoc body between its markers.
+  const extractRc = (s) => {
+    const marker = "<<'VMCTL_TINT2RC'\n";
+    const from = s.indexOf(marker) + marker.length;
+    const to = s.indexOf('\nVMCTL_TINT2RC\n', from);
+    return s.slice(from, to + 1);
+  };
+  for (const profile of ['desktop', 'box']) {
+    const [m] = pendingMigrations(profile, 0);
+    const s = m.script;
+    const rc = tint2Rc(profile);
+    assert.ok(s.startsWith('#!/bin/sh\n'));
+    assert.ok(s.includes('U="${1:?'), profile);
+    assert.ok(!s.includes('/home/ubuntu') && !s.includes('/home/alpine'), `${profile} hardcodes a user`);
+    assert.equal(extractRc(s), rc, profile);
+    assert.ok(s.includes(`echo "${sha256(rc)}  $N" | sha256sum -c`), profile);
+    assert.ok(s.includes(`echo "${sha256(rc)}  $T" | sha256sum -c`), profile);
+    assert.ok(s.includes('cp -p "$T" "$T.bak-'), profile);
+    assert.ok(s.includes('install -o "$U" -g "$U" -m 0644 "$N" "$T"'), profile);
+    assert.ok(s.includes('pkill -USR1 tint2'), profile);
+  }
+});
