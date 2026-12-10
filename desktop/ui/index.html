@@ -137,9 +137,10 @@
   .icon-btn:active { background: var(--press); }
   .icon-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
-  .alert { display: flex; align-items: center; gap: 10px; margin: 0 20px; padding: 9px 12px; border-radius: 8px; font-size: 13px; background: var(--fail-bg); color: var(--fail); }
+  .alert { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 20px; padding: 9px 12px; border-radius: 8px; font-size: 13px; background: var(--fail-bg); color: var(--fail); }
   .alert.warn { background: var(--busy-bg); color: var(--busy); }
-  .alert span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  /* A long error scrolls inside the alert, so the top region keeps its height (see .detail-top). */
+  .alert span { flex: 1; min-width: 0; max-height: 96px; overflow-y: auto; overflow-wrap: anywhere; }
   .alert button { font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 5px; color: inherit; }
   .alert button:hover { background: var(--hover); }
 
@@ -156,8 +157,12 @@
   .empty p { font-size: 14px; max-width: 360px; line-height: 1.45; }
   .empty .btn { margin-top: 6px; }
 
-  .detail { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-  .detail-head { padding: 40px 20px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 4px; align-items: center; }
+  /* The detail area scrolls. Its top part (header, alert, screen and session) is one viewport tall, and the
+     Resources charts sit below it, reached by scrolling. Below 1100 px the top part grows with its content. */
+  .detail { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; }
+  /* min-height covers header (~100 px) + alert (at most ~114 px) + body minimum (400 px), so nothing spills into Resources. */
+  .detail-top { flex: none; height: 100%; min-height: 640px; display: flex; flex-direction: column; }
+  .detail-head { flex: none; padding: 40px 20px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 4px; align-items: center; }
   .back-btn { display: none; grid-column: 1 / -1; justify-self: start; margin-left: -8px; }
   .ident { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .main-title { font-size: 20px; font-weight: 700; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -169,7 +174,7 @@
   .menu button:hover { background: var(--hover); }
   .menu button.danger-text { color: var(--fail); }
 
-  .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; padding: 6px 20px 20px; overflow: hidden; }
+  .body { flex: 1 1 0; min-height: 400px; display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr); gap: 14px; padding: 6px 20px 20px; overflow: hidden; }
   .screen-panel { min-height: 0; min-width: 0; background: var(--panel); border-radius: 12px; box-shadow: 0 0 0 1px var(--line); display: flex; flex-direction: column; overflow: hidden; }
   .scr { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .scr-center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 30px; text-align: center; color: var(--muted); }
@@ -207,9 +212,11 @@
   .row-between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .rec-time { font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; }
   .path { font: 12px ui-monospace, Menlo, Consolas, monospace; color: var(--muted); overflow-wrap: anywhere; }
+  /* Resources: full width, under the machine screen (charts.js draws to the card width). */
+  .charts-card { margin: 0 20px 20px; }
   .charts-card .rc-card { display: flex; flex-direction: column; gap: 4px; }
   .rc-card + .rc-card { border-top: 1px solid var(--line); padding-top: 8px; }
-  .rc-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
+  .rc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 12px; }
   .rc-title { font-weight: 600; }
   .rc-legend { display: flex; gap: 8px; color: var(--muted); }
   .rc-legend i { display: inline-block; width: 8px; height: 2px; margin-right: 4px; vertical-align: middle; background: var(--c); }
@@ -218,9 +225,11 @@
   .rc-note { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
   .rc-note.err { color: var(--fail); }
 
-  /* Narrow windows: the session column moves under the screen. */
+  /* Narrow windows: the session column moves under the screen, and the detail area scrolls as one column
+     (screen, session, then Resources). Nothing is fixed-height here, so nothing overlaps. */
   @media (max-width: 1100px) {
-    .body { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+    .detail-top { height: auto; min-height: 0; }
+    .body { flex: none; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; overflow: visible; }
     .screen-panel { min-height: 360px; }
     .session { overflow: visible; }
   }
@@ -331,137 +340,139 @@
 
       <!-- Selected machine -->
       <section class="detail" id="detail" hidden>
-        <header class="detail-head main-head">
-          <button class="btn ghost back-btn" id="backBtn" type="button" aria-label="Back to the machine list">&larr; Machines</button>
-          <div class="ident">
-            <h1 class="main-title" id="mainTitle"></h1>
-            <span class="badge" id="mainState"></span>
-          </div>
-          <div class="actions">
-            <button class="btn primary" id="primaryBtn" type="button">Start</button>
-            <div class="menu-wrap">
-              <button class="btn secondary" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu">More</button>
-              <div class="menu" id="moreMenu" role="menu" hidden>
-                <button type="button" role="menuitem" id="copySshBtn">Copy SSH command</button>
-                <button type="button" role="menuitem" id="rmBtn" class="danger-text">Remove</button>
-              </div>
+        <div class="detail-top">
+          <header class="detail-head main-head">
+            <button class="btn ghost back-btn" id="backBtn" type="button" aria-label="Back to the machine list">&larr; Machines</button>
+            <div class="ident">
+              <h1 class="main-title" id="mainTitle"></h1>
+              <span class="badge" id="mainState"></span>
             </div>
-          </div>
-          <p class="spec" id="specLine"></p>
-        </header>
-
-        <div class="alert" id="alert" role="alert" hidden>
-          <span id="alertText"></span>
-          <button type="button" id="alertDismiss" aria-label="Dismiss this message">&times;</button>
-        </div>
-
-        <div class="body">
-          <section class="screen-panel" id="scrBox" aria-label="Machine screen">
-            <!-- off -->
-            <div class="scr scr-center" id="scrOff" hidden>
-              <h3>Machine is off</h3>
-              <p>Start it to open a session.</p>
-            </div>
-            <!-- starting -->
-            <div class="scr scr-center" id="scrStart" hidden>
-              <div class="splash-spin" aria-hidden="true"></div>
-              <h3 id="startTitle">Starting</h3>
-              <p class="elapsed" id="startElapsed" aria-live="off"></p>
-              <p id="startHint">The first start can take several minutes.</p>
-            </div>
-            <!-- failed -->
-            <div class="scr scr-center" id="scrFail" hidden>
-              <h3>Last action failed</h3>
-              <p class="err" id="failText"></p>
-              <button class="btn secondary" id="retryBtn" type="button">Retry</button>
-            </div>
-            <!-- headless: ssh only -->
-            <div class="scr scr-center" id="scrHeadless" hidden>
-              <h3>Headless machine</h3>
-              <p>This machine has no screen. Connect over ssh.</p>
-              <div class="sshline"><code id="sshCmd"></code><button class="btn secondary" id="sshCopy" type="button">Copy</button></div>
-            </div>
-            <!-- live screen, or the desktop screenshot -->
-            <div class="scr" id="scrLive" hidden>
-              <div class="scr-bar">
-                <span class="title" id="liveName"></span>
-                <button class="btn secondary" id="liveScreenBtn" type="button" aria-pressed="false" title="Live view of the desktop. Click it to take control; Esc releases the cursor.">Open live screen</button>
-                <button class="icon-btn" id="shotBtn" type="button" aria-label="Refresh desktop screenshot" title="Refresh desktop screenshot" hidden>
-                  <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.8M10 1.8v2.4H7.6"/></svg>
-                </button>
-              </div>
-              <div class="term" id="term">
-                <div class="vm-screen" id="vmScreen" tabindex="0" hidden></div>
-                <img id="shot" alt="Desktop screenshot" hidden>
-                <p class="scr-center" id="liveHint" hidden>Open the live screen to see and control the desktop.</p>
-              </div>
-            </div>
-          </section>
-
-          <aside class="session" aria-label="Session">
-            <!-- Files -->
-            <section class="card" id="filesCard" aria-labelledby="filesTitle">
-              <div class="card-head"><span class="card-title" id="filesTitle">Files</span></div>
-              <div class="drop" id="dropZone">
-                <b>Drop a file here</b><br>or use Choose file
-              </div>
-              <input type="file" id="uploadInput" hidden>
-              <div class="row-between">
-                <button class="btn secondary" id="uploadBtn" type="button">Choose file</button>
-              </div>
-              <div class="field">
-                <label class="label" for="destInput">Destination folder in the machine</label>
-                <input class="input" id="destInput" type="text" value="~/" spellcheck="false" autocomplete="off">
-              </div>
-              <div id="upRow" hidden>
-                <div class="row-between"><span class="card-sub" id="upName"></span><span class="card-sub" id="upPct"></span></div>
-                <div class="progress" role="progressbar" aria-labelledby="upName" aria-valuemin="0" aria-valuemax="100"><i id="upBar"></i></div>
-              </div>
-              <p class="card-empty" id="filesEmpty"></p>
-              <div class="field" id="uploadsBox" hidden>
-                <span class="label">Last uploads</span>
-                <ul class="list-plain" id="uploadList"></ul>
-              </div>
-            </section>
-
-            <!-- Recording (desktop only) -->
-            <section class="card" id="recCard" aria-labelledby="recTitle" hidden>
-              <div class="card-head"><span class="card-title" id="recTitle">Recording</span></div>
-              <div class="row-between">
-                <span class="rec-time" id="recTime">Not recording</span>
-                <button class="btn secondary" id="recBtn" type="button">Start recording</button>
-              </div>
-              <p class="card-sub" id="recNote">Saves an MP4 on this computer. Needs ffmpeg.</p>
-              <div class="field" id="recPathBox" hidden>
-                <span class="label" id="recPathLabel">Output file</span>
-                <span class="path" id="recPath"></span>
-                <div class="row-between"><span class="card-sub" id="recLast"></span><button class="btn ghost" id="recCopy" type="button">Copy path</button></div>
-              </div>
-            </section>
-
-            <!-- Resources -->
-            <section class="card charts-card" id="charts" aria-label="Machine resource usage" hidden>
-              <div class="card-head"><span class="card-title">Resources</span></div>
-              <article class="rc-card">
-                <div class="rc-head"><span class="rc-title">CPU</span><span class="rc-now" id="rcCpuNow"></span></div>
-                <svg class="rc-svg" id="rcCpu" role="img" aria-label="CPU use over time"></svg>
-              </article>
-              <article class="rc-card">
-                <div class="rc-head"><span class="rc-title">Memory</span><span class="rc-now" id="rcMemNow"></span></div>
-                <svg class="rc-svg" id="rcMem" role="img" aria-label="Memory use over time"></svg>
-              </article>
-              <article class="rc-card">
-                <div class="rc-head">
-                  <span class="rc-title">Disk</span>
-                  <span class="rc-legend"><span style="--c: var(--rc-1)"><i></i>Read</span><span style="--c: var(--rc-2)"><i></i>Write</span></span>
-                  <span class="rc-now" id="rcDiskNow"></span>
+            <div class="actions">
+              <button class="btn primary" id="primaryBtn" type="button">Start</button>
+              <div class="menu-wrap">
+                <button class="btn secondary" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu">More</button>
+                <div class="menu" id="moreMenu" role="menu" hidden>
+                  <button type="button" role="menuitem" id="copySshBtn">Copy SSH command</button>
+                  <button type="button" role="menuitem" id="rmBtn" class="danger-text">Remove</button>
                 </div>
-                <svg class="rc-svg" id="rcDisk" role="img" aria-label="Disk read and write over time"></svg>
-              </article>
-              <p class="rc-note" id="rcNote"></p>
+              </div>
+            </div>
+            <p class="spec" id="specLine"></p>
+          </header>
+
+          <div class="alert" id="alert" role="alert" hidden>
+            <span id="alertText"></span>
+            <button type="button" id="alertDismiss" aria-label="Dismiss this message">&times;</button>
+          </div>
+
+          <div class="body">
+            <section class="screen-panel" id="scrBox" aria-label="Machine screen">
+              <!-- off -->
+              <div class="scr scr-center" id="scrOff" hidden>
+                <h3>Machine is off</h3>
+                <p>Start it to open a session.</p>
+              </div>
+              <!-- starting -->
+              <div class="scr scr-center" id="scrStart" hidden>
+                <div class="splash-spin" aria-hidden="true"></div>
+                <h3 id="startTitle">Starting</h3>
+                <p class="elapsed" id="startElapsed" aria-live="off"></p>
+                <p id="startHint">The first start can take several minutes.</p>
+              </div>
+              <!-- failed -->
+              <div class="scr scr-center" id="scrFail" hidden>
+                <h3>Last action failed</h3>
+                <p class="err" id="failText"></p>
+                <button class="btn secondary" id="retryBtn" type="button">Retry</button>
+              </div>
+              <!-- headless: ssh only -->
+              <div class="scr scr-center" id="scrHeadless" hidden>
+                <h3>Headless machine</h3>
+                <p>This machine has no screen. Connect over ssh.</p>
+                <div class="sshline"><code id="sshCmd"></code><button class="btn secondary" id="sshCopy" type="button">Copy</button></div>
+              </div>
+              <!-- live screen, or the desktop screenshot -->
+              <div class="scr" id="scrLive" hidden>
+                <div class="scr-bar">
+                  <span class="title" id="liveName"></span>
+                  <button class="btn secondary" id="liveScreenBtn" type="button" aria-pressed="false" title="Live view of the desktop. Click it to take control; Esc releases the cursor.">Open live screen</button>
+                  <button class="icon-btn" id="shotBtn" type="button" aria-label="Refresh desktop screenshot" title="Refresh desktop screenshot" hidden>
+                    <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.8M10 1.8v2.4H7.6"/></svg>
+                  </button>
+                </div>
+                <div class="term" id="term">
+                  <div class="vm-screen" id="vmScreen" tabindex="0" hidden></div>
+                  <img id="shot" alt="Desktop screenshot" hidden>
+                  <p class="scr-center" id="liveHint" hidden>Open the live screen to see and control the desktop.</p>
+                </div>
+              </div>
             </section>
-          </aside>
+
+            <aside class="session" aria-label="Session">
+              <!-- Files -->
+              <section class="card" id="filesCard" aria-labelledby="filesTitle">
+                <div class="card-head"><span class="card-title" id="filesTitle">Files</span></div>
+                <div class="drop" id="dropZone">
+                  <b>Drop a file here</b><br>or use Choose file
+                </div>
+                <input type="file" id="uploadInput" hidden>
+                <div class="row-between">
+                  <button class="btn secondary" id="uploadBtn" type="button">Choose file</button>
+                </div>
+                <div class="field">
+                  <label class="label" for="destInput">Destination folder in the machine</label>
+                  <input class="input" id="destInput" type="text" value="~/" spellcheck="false" autocomplete="off">
+                </div>
+                <div id="upRow" hidden>
+                  <div class="row-between"><span class="card-sub" id="upName"></span><span class="card-sub" id="upPct"></span></div>
+                  <div class="progress" role="progressbar" aria-labelledby="upName" aria-valuemin="0" aria-valuemax="100"><i id="upBar"></i></div>
+                </div>
+                <p class="card-empty" id="filesEmpty"></p>
+                <div class="field" id="uploadsBox" hidden>
+                  <span class="label">Last uploads</span>
+                  <ul class="list-plain" id="uploadList"></ul>
+                </div>
+              </section>
+
+              <!-- Recording (desktop only) -->
+              <section class="card" id="recCard" aria-labelledby="recTitle" hidden>
+                <div class="card-head"><span class="card-title" id="recTitle">Recording</span></div>
+                <div class="row-between">
+                  <span class="rec-time" id="recTime">Not recording</span>
+                  <button class="btn secondary" id="recBtn" type="button">Start recording</button>
+                </div>
+                <p class="card-sub" id="recNote">Saves an MP4 on this computer. Needs ffmpeg.</p>
+                <div class="field" id="recPathBox" hidden>
+                  <span class="label" id="recPathLabel">Output file</span>
+                  <span class="path" id="recPath"></span>
+                  <div class="row-between"><span class="card-sub" id="recLast"></span><button class="btn ghost" id="recCopy" type="button">Copy path</button></div>
+                </div>
+              </section>
+            </aside>
+          </div>
         </div>
+
+        <!-- Resources: under the machine screen, at the bottom of the detail area (all widths) -->
+        <section class="card charts-card" id="charts" aria-label="Machine resource usage" hidden>
+          <div class="card-head"><span class="card-title">Resources</span></div>
+          <article class="rc-card">
+            <div class="rc-head"><span class="rc-title">CPU</span><span class="rc-now" id="rcCpuNow"></span></div>
+            <svg class="rc-svg" id="rcCpu" role="img" aria-label="CPU use over time"></svg>
+          </article>
+          <article class="rc-card">
+            <div class="rc-head"><span class="rc-title">Memory</span><span class="rc-now" id="rcMemNow"></span></div>
+            <svg class="rc-svg" id="rcMem" role="img" aria-label="Memory use over time"></svg>
+          </article>
+          <article class="rc-card">
+            <div class="rc-head">
+              <span class="rc-title">Disk</span>
+              <span class="rc-legend"><span style="--c: var(--rc-1)"><i></i>Read</span><span style="--c: var(--rc-2)"><i></i>Write</span></span>
+              <span class="rc-now" id="rcDiskNow"></span>
+            </div>
+            <svg class="rc-svg" id="rcDisk" role="img" aria-label="Disk read and write over time"></svg>
+          </article>
+          <p class="rc-note" id="rcNote"></p>
+        </section>
       </section>
     </div>
   </main>

@@ -320,7 +320,13 @@
     var warn = !err && vm.guestUpdateError && warnSeen[vm.name] !== vm.guestUpdateError ? vm.guestUpdateError : '';
     setHidden(box, !err && !warn);
     box.classList.toggle('warn', !err && !!warn);
-    setText($('alertText'), err || (warn ? 'Guest update failed: ' + warn : ''));
+    // A new message starts at the top; a re-render with the same text keeps the reader's scroll position.
+    var text = err || (warn ? 'Guest update failed: ' + warn : '');
+    var alertText = $('alertText');
+    if (alertText.textContent !== text) {
+      setText(alertText, text);
+      alertText.scrollTop = 0;
+    }
   }
 
   function renderSession(vm) {
