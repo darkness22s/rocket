@@ -38,7 +38,7 @@ test('look: migration 1 removes ~/Desktop launchers, installs the look, and appl
   for (const profile of ['desktop', 'box']) {
     const [m] = pendingMigrations(profile, 0);
     assert.ok(m, `${profile}: migration 1 is pending for an old VM`);
-    const script = m.script(profile);
+    const script = m.script; // pendingMigrations resolves the script text for the profile
     assert.ok(script.includes('rm -f "$H/Desktop/vmctl-browser.desktop"'), `${profile}: launcher removal`);
     assert.ok(script.includes(`${look.WALLPAPER_PATH}`), `${profile}: wallpaper install`);
     assert.ok(script.includes('pcmanfm --set-wallpaper=' + look.WALLPAPER_PATH + ' --wallpaper-mode=fit'), `${profile}: live apply`);
