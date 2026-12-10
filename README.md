@@ -46,7 +46,7 @@ rocket rm build1
 A box is a lightweight machine for browsing, small GUI work and headless jobs: `rocket create b1 --profile box`.
 It is still a full QEMU VM with its own kernel. It runs Alpine with no Docker, a small X session, and Chromium, so it is much smaller than the `desktop` profile.
 
-- The GUI: openbox with a tint2 taskbar (terminal, Chromium launchers), desktop icons for the same two apps, and a screen stream that the app shows as Live screen.
+- The GUI: openbox with a tint2 taskbar (terminal, Chromium launchers), the same two apps on the taskbar only (the desktop shows the wallpaper), and a screen stream that the app shows as Live screen.
 - Defaults: 2 vCPU, 2 GB RAM, 5 GB disk (copy-on-write overlay on the shared Alpine base).
 - `rocket start` (and `create` without `--no-start`) refuses to start a box when the host is full. Two limits apply:
   - At most 10 running boxes per host (`VMCTL_BOX_MAX`).

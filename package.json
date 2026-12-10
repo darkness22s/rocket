@@ -14,6 +14,9 @@
     "test": "node --test test/unit.test.js test/wsproxy.test.js test/ui.test.js test/autoboot.test.js",
     "smoke:linux": "bash scripts/ci-smoke.sh"
   },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2"
+  },
   "repository": "github:darkness22s/vmctl",
   "private": false
 }

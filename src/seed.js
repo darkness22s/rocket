@@ -12,6 +12,8 @@
 //             No Docker. The SDK and AVD are installed on the first start (android.js), after the licence is accepted.
 //             Access as user "ubuntu". Needs nested KVM on the host (Linux x86_64 only).
 
+const look = require('./look');
+
 const ALPINE_COMMON = ['openssh', 'sudo', 'docker', 'docker-cli-compose', 'git', 'curl', 'bash'];
 
 // Box GUI: Alpine packages for an X session with a taskbar, desktop icons, a terminal and a browser.
@@ -320,7 +322,7 @@ const BOX_TERMINAL_DESKTOP = [
   'Type=Application',
   'Name=Terminal',
   'Exec=xterm -fa Monospace -fs 11',
-  'Icon=utilities-terminal',
+  `Icon=${look.iconPath('rocket-terminal')}`,
   'Terminal=false',
   'Categories=System;TerminalEmulator;',
   '',
@@ -331,7 +333,7 @@ const BOX_BROWSER_DESKTOP = [
   'Type=Application',
   'Name=Chromium',
   'Exec=/usr/local/bin/vmctl-browser',
-  'Icon=web-browser',
+  `Icon=${look.iconPath('rocket-browser')}`,
   'Terminal=false',
   'Categories=Network;WebBrowser;',
   '',
@@ -515,27 +517,15 @@ const OPENBOX_MENU = `<?xml version="1.0" encoding="UTF-8"?>
 </openbox_menu>
 `;
 
-// pcmanfm draws the desktop: a solid wallpaper colour and the launchers in ~/Desktop.
-const PCMANFM_DESKTOP = `[*]
-wallpaper_mode=color
-wallpaper_common=1
-desktop_bg=#2b3a4a
-desktop_fg=#ffffff
-desktop_shadow=#000000
-desktop_font=Sans 11
-show_wm_menu=0
-sort=name;ascending;
-show_documents=0
-show_trash=0
-show_mounts=0
-`;
+// pcmanfm draws the desktop: the Rocket wallpaper (fit mode) and no icons. The launchers live on the taskbar only.
+const PCMANFM_DESKTOP = look.PCMANFM_DESKTOP_ITEMS;
 
 const DESKTOP_BROWSER = `[Desktop Entry]
 Type=Application
 Name=Google Chrome
 Comment=Web browser
 Exec=/usr/local/bin/vmctl-browser %U
-Icon=google-chrome
+Icon=${look.iconPath('rocket-browser')}
 Terminal=false
 Categories=Network;WebBrowser;
 `;
@@ -545,18 +535,18 @@ Type=Application
 Name=Terminal
 Comment=Terminal emulator
 Exec=xterm -fa Monospace -fs 11
-Icon=utilities-terminal
+Icon=${look.iconPath('rocket-terminal')}
 Terminal=false
 Categories=System;TerminalEmulator;
 `;
 
-// File manager (pcmanfm, from the apt list above). Shown on the taskbar and as a desktop icon.
+// File manager (pcmanfm, from the apt list above). Shown on the taskbar.
 const DESKTOP_FILES = `[Desktop Entry]
 Type=Application
 Name=Files
 Comment=Browse files in the home folder
 Exec=pcmanfm %U
-Icon=system-file-manager
+Icon=${look.iconPath('rocket-files')}
 Terminal=false
 Categories=System;FileTools;FileManager;
 `;
@@ -567,7 +557,7 @@ Type=Application
 Name=Applications
 Comment=Open the application menu
 Exec=openbox --menu root-menu
-Icon=applications-other
+Icon=${look.iconPath('rocket-apps')}
 Terminal=false
 Categories=System;
 `;
@@ -598,7 +588,7 @@ fi
 snap install chromium
 `;
 
-// Copies the desktop config into the ubuntu home and places the launchers on the desktop.
+// Copies the desktop config into the ubuntu home. The desktop stays empty: launchers are on the taskbar only.
 // Runs as root before the session starts. write_files runs before the ubuntu user exists on first boot,
 // so the files are staged under /etc/vmctl and copied here.
 const SETUP_DESKTOP = `#!/bin/sh
@@ -611,10 +601,19 @@ install -d -o ubuntu -g ubuntu "$H/.config" "$H/.config/tint2" "$H/.config/openb
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/tint2rc "$H/.config/tint2/tint2rc"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/openbox-menu.xml "$H/.config/openbox/menu.xml"
 install -o ubuntu -g ubuntu -m 0644 /etc/vmctl/desktop/pcmanfm-desktop-items-0.conf "$H/.config/pcmanfm/default/desktop-items-0.conf"
-for app in vmctl-browser vmctl-terminal vmctl-files; do
-  install -o ubuntu -g ubuntu -m 0755 "/usr/local/share/applications/$app.desktop" "$H/Desktop/$app.desktop"
-done
 `;
+
+// cloud-init entries for the look (part A): the wallpaper PNG (base64) and the monochrome app icons.
+function lookFilesYaml() {
+  const out = [];
+  for (const f of look.wallpaperWriteFiles()) {
+    out.push(`  - path: ${f.path}`, `    permissions: "${f.permissions}"`, `    encoding: ${f.encoding}`, `    content: "${f.content}"`);
+  }
+  for (const f of look.iconWriteFiles()) {
+    out.push(`  - path: ${f.path}`, `    permissions: "${f.permissions}"`, '    content: |', block(f.content, '      '));
+  }
+  return out;
+}
 
 function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
   const pkgs = [
@@ -673,6 +672,7 @@ function ubuntuUserData({ name, sshPublicKey, vncPassword }) {
     '    permissions: "0644"',
     '    content: |',
     block(PCMANFM_DESKTOP, '      '),
+    ...lookFilesYaml(),
     '  - path: /usr/local/share/applications/vmctl-browser.desktop',
     '    permissions: "0644"',
     '    content: |',
@@ -769,11 +769,16 @@ function boxUserData({ name, sshPublicKey, vncPassword }) {
     '    permissions: "0644"',
     '    content: |',
     block(BOX_BROWSER_DESKTOP, '      '),
+    ...lookFilesYaml(),
+    '  - path: /home/alpine/.config/pcmanfm/default/desktop-items-0.conf',
+    '    permissions: "0644"',
+    '    content: |',
+    block(PCMANFM_DESKTOP, '      '),
     'runcmd:',
     `  - ["sh", "-c", "apk update && apk add --no-cache ${PROFILES.box.packages.join(' ')}"]`,
     '  - ["rc-update", "add", "sshd", "default"]',
     '  - ["rc-service", "sshd", "restart"]',
-    '  - ["sh", "-c", "mkdir -p /home/alpine/Desktop && cp /usr/share/applications/vmctl-*.desktop /home/alpine/Desktop/ && chmod 0755 /home/alpine/Desktop/*.desktop && chown -R alpine:alpine /home/alpine"]',
+    '  - ["sh", "-c", "mkdir -p /home/alpine/Desktop && chown -R alpine:alpine /home/alpine"]',
     '  - ["sh", "-c", "rc-update add vmctl-xorg default && rc-update add vmctl-session default && rc-update add vmctl-vnc default"]',
     '  - ["sh", "-c", "rc-service vmctl-xorg start && rc-service vmctl-session start && rc-service vmctl-vnc start"]',
     '  - ["sh", "-c", "touch /var/lib/vmctl-ready"]',
