@@ -58,39 +58,7 @@ function iconWriteFiles() {
   return Object.keys(ICON_SVGS).map((name) => ({ path: iconPath(name), permissions: '0644', content: ICON_SVGS[name] }));
 }
 
-// Shell for the guest migration. Writes whole files with install (never appends), so a re-run is harmless.
-// `user` is the login user that owns the session, `home` its home folder, `desktopFiles` the rewritten
-// .desktop files as [{ path, content }]. The live apply is best effort: pcmanfm reads the config on start anyway.
-function lookShell({ user, home, desktopFiles = [] }) {
-  const lines = [];
-  const writeFile = (target, content, mode) => {
-    const tmp = `$(mktemp)`;
-    lines.push(`t=${tmp}`);
-    lines.push(`cat > "$t" <<'ROCKET_EOF'`);
-    lines.push(content.replace(/\n$/, ''));
-    lines.push('ROCKET_EOF');
-    lines.push(`install -D -m ${mode} "$t" ${target}`);
-    lines.push('rm -f "$t"');
-  };
-  const writePng = (target, b64) => {
-    lines.push('t=$(mktemp)');
-    lines.push(`printf '%s' '${b64}' | base64 -d > "$t"`);
-    lines.push(`install -D -m 0644 "$t" ${target}`);
-    lines.push('rm -f "$t"');
-  };
-
-  lines.push('set -eu');
-  writePng(WALLPAPER_PATH, WALLPAPER_PNG_BASE64);
-  for (const name of Object.keys(ICON_SVGS)) writeFile(iconPath(name), ICON_SVGS[name], '0644');
-  writeFile(`${home}/.config/pcmanfm/default/desktop-items-0.conf`, PCMANFM_DESKTOP_ITEMS, '0644');
-  for (const f of desktopFiles) writeFile(f.path, f.content, '0644');
-  for (const f of DESKTOP_LAUNCHER_FILES) lines.push(`rm -f "${home}/Desktop/${f}"`);
-  lines.push(`chown -R ${user}:${user} "${home}/.config/pcmanfm" "${home}/Desktop" 2>/dev/null || true`);
-  lines.push(`sudo -u ${user} env DISPLAY=:0 pcmanfm --set-wallpaper=${WALLPAPER_PATH} --wallpaper-mode=fit >/dev/null 2>&1 || true`);
-  return lines.join('\n') + '\n';
-}
-
 module.exports = {
   WALLPAPER_PATH, ICON_DIR, ICON_SVGS, PCMANFM_DESKTOP_ITEMS, DESKTOP_LAUNCHER_FILES,
-  iconPath, wallpaperWriteFiles, iconWriteFiles, lookShell,
+  iconPath, wallpaperWriteFiles, iconWriteFiles,
 };
