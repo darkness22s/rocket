@@ -36,7 +36,10 @@ function createAccounts({ file }) {
     list() {
       return readAll(file);
     },
-    set(agentId, { status, expiresAt = null, accountLabel = null }) {
+    set(agentId, input) {
+      // Check the raw input first: destructuring would silently drop an extra token key.
+      assertNoTokens(input);
+      const { status, expiresAt = null, accountLabel = null } = input;
       if (!STATUSES.has(status)) throw new Error(`unknown status: ${status}`);
       const record = { agentId, status, expiresAt, accountLabel };
       assertNoTokens(record);
